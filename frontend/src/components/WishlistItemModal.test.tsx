@@ -270,9 +270,10 @@ describe('WishlistItemModal Market suggestion', () => {
 
   it.each([
     { label: 'no matching variant', status: 'unavailable', reason: 'missing_fields', url: shortUrl, expected: 'Для этой модели и варианта пока нет подсказки' },
-    { label: 'unresolved short link', status: 'unavailable', reason: 'redirect_rejected', url: shortUrl, expected: 'Попробуйте вставить полную ссылку на товар' },
+    { label: 'unresolved short link', status: 'unavailable', reason: 'share_redirect_rejected', url: shortUrl, expected: 'Попробуйте вставить полную ссылку на товар' },
     { label: 'unsupported address', status: 'unsupported', reason: 'unsupported_url', url: 'https://market.yandex.ru/search', expected: 'Вставьте ссылку на карточку товара' },
     { label: 'catalog unavailable', status: 'unavailable', reason: 'source_unavailable', url: shortUrl, expected: 'Подбор данных для Маркета временно недоступен' },
+    { label: 'catalog redirect after successful short link expansion', status: 'unavailable', reason: 'redirect_rejected', url: shortUrl, expected: 'Подбор данных для Маркета временно недоступен' },
     { label: 'catalog redirect for full link', status: 'unavailable', reason: 'redirect_rejected', url: 'https://market.yandex.ru/card/item/123', expected: 'Подбор данных для Маркета временно недоступен' },
   ] as const)('explains a Market lookup failure for $label and allows manual save', async ({ status, reason, url, expected }) => {
     vi.spyOn(metadata, 'resolveMetadata').mockResolvedValue({ ...resultFromMarket, status, reason, name: null, imageUrl: null })

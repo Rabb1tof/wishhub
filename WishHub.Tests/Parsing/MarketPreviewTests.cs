@@ -82,8 +82,23 @@ public sealed class MarketPreviewTests
 
         var result = await service.ResolveAsync("https://market.yandex.ru/cc/AbC123");
 
-        Assert.Equal(new ProductMetadataDto("unavailable", null, null, "yandexMarket", "redirect_rejected"), result);
+        Assert.Equal(new ProductMetadataDto("unavailable", null, null, "yandexMarket", "share_redirect_rejected"), result);
         Assert.Single(handler.Requests);
+    }
+
+    [Fact]
+    public async Task ResolveAsync_RegionalRedirectAfterMarketShare_ReportsSourceRedirect()
+    {
+        const string shortUrl = "https://ya.cc/m/AbC123";
+        const string path = "/card/unlisted-article/4726842624";
+        using var handler = new CatalogHandler(uri => uri.AbsoluteUri == shortUrl
+            ? Redirect("https://market.yandex.ru" + path) : Redirect("https://market.yandex.uz/showcaptcha"));
+        using var service = new ProductMetadataService(new HttpClient(handler), enableMarketPreview: true);
+
+        var result = await service.ResolveAsync(shortUrl);
+
+        Assert.Equal(new ProductMetadataDto("unavailable", null, null, "yandexMarket", "redirect_rejected"), result);
+        Assert.Equal(new[] { shortUrl, "https://market.yandex.uz/ru" + path }, handler.Requests);
     }
 
     [Fact]
@@ -111,24 +126,30 @@ public sealed class MarketPreviewTests
     }
 
     [Theory]
-    [InlineData("short", true)]
-    [InlineData("full", true)]
-    [InlineData("wrong-share-id", false)]
-    [InlineData("wrong-compose-id", false)]
-    [InlineData("foreign-image", false)]
-    public async Task ResolveAsync_MarketRegionalCard_UsesOnlySameArticleShareData(string format, bool accepted)
+    [InlineData("short", "ok")]
+    [InlineData("full", "ok")]
+    [InlineData("wrong-share-id", "unavailable")]
+    [InlineData("wrong-compose-id", "unavailable")]
+    [InlineData("foreign-image", "partial")]
+    [InlineData("missing-image", "partial")]
+    public async Task ResolveAsync_MarketRegionalCard_UsesOnlySameArticleShareData(string format, string expectedStatus)
     {
         const string path = "/card/termobelye-chernyy-xl/4726842624";
         const string shortUrl = "https://market.yandex.ru/cc/BZFuwr";
         const string image = "https://avatars.mds.yandex.net/get-mpic/19826024/2a000001photo/orig";
         var shareId = format == "wrong-share-id" ? "4726842623" : "4726842624";
         var composeId = format == "wrong-compose-id" ? "4726842623" : "4726842624";
-        var picture = format == "foreign-image" ? image.Replace("avatars.mds.yandex.net", "other.example") : image;
+        var picture = format switch
+        {
+            "foreign-image" => image.Replace("avatars.mds.yandex.net", "other.example"),
+            "missing-image" => null,
+            _ => image
+        };
         var regional = $$$$"""
             <html><noframes data-apiary="patch">{
                 "widgets":{"@card/ShortUrl":{}},
                 "collections":{
-                    "share":{"offer":{"context":{"osku":"{{{{shareId}}}}","type":"ITEM"},"title":"Комплект термобелья","picture":"{{{{picture}}}}"}},
+                    "share":{"offer":{"context":{"osku":"{{{{shareId}}}}","type":"ITEM"},"title":"Комплект термобелья","picture":{{{{System.Text.Json.JsonSerializer.Serialize(picture)}}}}}},
                     "compose":{"offer":{"oskuId":"{{{{composeId}}}}"}}
                 }
             }</noframes></html>
@@ -140,8 +161,8 @@ public sealed class MarketPreviewTests
 
         var result = await service.ResolveAsync(url);
 
-        Assert.Equal(accepted ? new ProductMetadataDto("ok", "Комплект термобелья", image, "yandexMarket", null)
-            : new ProductMetadataDto("unavailable", null, null, "yandexMarket", "missing_fields"), result);
+        Assert.Equal(new ProductMetadataDto(expectedStatus, expectedStatus == "unavailable" ? null : "Комплект термобелья",
+            expectedStatus == "ok" ? image : null, "yandexMarket", expectedStatus == "ok" ? null : "missing_fields"), result);
         var expected = "https://market.yandex.uz/ru" + path;
         Assert.Equal(format == "short" ? new[] { shortUrl, expected } : new[] { expected }, handler.Requests);
     }

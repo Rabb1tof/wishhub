@@ -17,7 +17,7 @@ type Upload = { file: File | null; preview: string | null; phase: 'uploading' | 
 
 const metadataUnavailable = 'Не удалось получить данные. Заполните поля вручную и сохраните товар.'
 
-function metadataFailureMessage(result: MetadataResult, url: string): string {
+function metadataFailureMessage(result: MetadataResult): string {
   if (result.source !== 'yandexMarket') return metadataUnavailable
   if (result.reason === 'missing_fields') {
     return 'Для этой модели и варианта пока нет подсказки. Название и фото можно добавить вручную.'
@@ -25,7 +25,7 @@ function metadataFailureMessage(result: MetadataResult, url: string): string {
   if (result.status === 'unsupported') {
     return 'Вставьте ссылку на карточку товара на Маркете или заполните поля вручную.'
   }
-  if (result.reason === 'redirect_rejected' && /^https?:\/\/(?:market\.yandex\.ru\/cc\/|ya\.cc\/m\/)/i.test(url)) {
+  if (result.reason === 'share_redirect_rejected') {
     return 'Короткая ссылка Маркета не раскрылась. Попробуйте вставить полную ссылку на товар или заполните поля вручную.'
   }
   return 'Подбор данных для Маркета временно недоступен. Попробуйте позже или заполните поля вручную.'
@@ -201,7 +201,7 @@ export function WishlistItemModal({ item, onClose }: { item?: WishlistItem; onCl
       const result = await resolveMetadata(draft.url.trim(), controller.signal)
       if (request.current !== controller || controller.signal.aborted) return
       if (result.status === 'unavailable' || result.status === 'unsupported') {
-        setMessage(metadataFailureMessage(result, draft.url.trim()))
+        setMessage(metadataFailureMessage(result))
         return
       }
       const suggestion: Found = {

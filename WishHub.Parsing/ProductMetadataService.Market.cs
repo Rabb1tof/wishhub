@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using WishHub.Core.DTOs;
+using WishHub.Core.Validation;
 
 namespace WishHub.Parsing;
 
@@ -15,7 +16,7 @@ public sealed partial class ProductMetadataService
 
     private static bool IsMarketLink(Uri uri) =>
         uri.IdnHost == "market.yandex.ru" && (MarketCardPath().IsMatch(uri.AbsolutePath) || MarketShortPath().IsMatch(uri.AbsolutePath)) ||
-        uri.IdnHost == "ya.cc" && MarketAliasPath().IsMatch(uri.AbsolutePath);
+        WishlistValues.IsYandexMarketAlias(uri);
 
     private async Task<ProductMetadataDto> ResolveMarketAsync(Uri uri, CancellationToken ct)
     {
@@ -52,7 +53,7 @@ public sealed partial class ProductMetadataService
         if (response.Headers.Location is not { } location || !Uri.TryCreate(endpoint, location, out var card) ||
             card.Scheme != Uri.UriSchemeHttps || !card.IsDefaultPort || card.UserInfo.Length != 0 ||
             card.IdnHost != "market.yandex.ru" || card.AbsoluteUri.Length > 8192 || !MarketCardPath().IsMatch(card.AbsolutePath))
-            throw new MetadataException("redirect_rejected");
+            throw new MetadataException("share_redirect_rejected");
         return card;
     }
 
@@ -84,6 +85,7 @@ public sealed partial class ProductMetadataService
     {
         // Public Yandex Go storefront. Use the validated card path only, without referral or offer parameters.
         var html = await ReadMarketCatalogAsync("https://market.yandex.uz/ru" + cardPath, ct);
+        string? verifiedName = null;
         foreach (Match block in MarketPagePatch().Matches(html))
         {
             var json = block.Groups[1].Value;
@@ -100,6 +102,7 @@ public sealed partial class ProductMetadataService
                     Text(Property(compose, offer.Name), "oskuId") != osku)
                     continue;
                 var name = ValidTitle(Text(offer.Value, "title"));
+                verifiedName ??= name;
                 var photo = Text(offer.Value, "picture");
                 if (name is not null && photo is { Length: <= 2000 } && Uri.TryCreate(photo, UriKind.Absolute, out var image) &&
                     image.Scheme == Uri.UriSchemeHttps && image.IsDefaultPort && image.UserInfo.Length == 0 &&
@@ -107,7 +110,7 @@ public sealed partial class ProductMetadataService
                     return (name, image.GetLeftPart(UriPartial.Path));
             }
         }
-        return (null, null);
+        return (verifiedName, null);
     }
 
     private async Task<string> ReadMarketCatalogAsync(string url, CancellationToken ct)
@@ -163,8 +166,6 @@ public sealed partial class ProductMetadataService
     private static partial Regex MarketCardPath();
     [GeneratedRegex(@"^/cc/[A-Za-z0-9_-]{1,64}/?$")]
     private static partial Regex MarketShortPath();
-    [GeneratedRegex(@"^/m/[A-Za-z0-9_-]{1,64}/?$")]
-    private static partial Regex MarketAliasPath();
     [GeneratedRegex(@"^(?:besprovodnyye-)?naushniki-commo-etude-(?:s-|anc-)(?:[a-z0-9-]*-)?(?:lavandov|molochn|grafitov)", RegexOptions.CultureInvariant)]
     private static partial Regex CommoModel();
     [GeneratedRegex(@"^(?:robot-pylesos|pylesos-robot)-dreame-(?:bot-|robot-vacuum-)?f21-", RegexOptions.CultureInvariant)]

@@ -170,6 +170,9 @@ public class WishlistService(AppDbContext dbContext, IWishlistImageStorage image
     {
         var isOwner = item.OwnerId == viewerId;
         var reservedByMe = !isOwner && viewerId.HasValue && item.IsReserved && item.ReservedById == viewerId;
+        var source = item.Source;
+        if (source == ProductSource.Unknown && Uri.TryCreate(item.Url, UriKind.Absolute, out var uri) && WishlistValues.IsYandexMarketAlias(uri))
+            source = ProductSource.YandexMarket;
         return new WishlistItemDto
         {
             Id = item.Id,
@@ -178,7 +181,7 @@ public class WishlistService(AppDbContext dbContext, IWishlistImageStorage image
             ImageUrl = item.ImageUrl,
             Price = item.Price,
             Currency = item.Currency,
-            Source = item.Source.ToString(),
+            Source = source.ToString(),
             IsReserved = viewerId.HasValue && !isOwner && item.IsReserved,
             IsReservedByMe = reservedByMe,
             SortOrder = item.SortOrder,
