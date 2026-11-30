@@ -20,7 +20,6 @@ interface SessionConnection {
 
 // One connection across route changes, owned by one login session.
 let connection: SessionConnection | null = null
-let lastStartedVersion: number | undefined
 let context: { queryClient: QueryClient; navigate: NavigateFunction } | null = null
 
 function isCurrent(session: SessionConnection): boolean {
@@ -108,8 +107,7 @@ function ensureConnection(): void {
       await stopHub(hub)
       return
     }
-    if (lastStartedVersion === session.sessionVersion) recoverMessages()
-    lastStartedVersion = session.sessionVersion
+    recoverMessages()
   }).catch((error: unknown) => {
     if (!isCurrent(session)) return
     connection = null
@@ -119,9 +117,6 @@ function ensureConnection(): void {
 
 // Logout and account changes must stop delivery even while Layout is unmounted.
 const unsubscribeAuth = useAuthStore.subscribe((auth, previous) => {
-  if (auth.sessionVersion !== previous.sessionVersion || auth.user?.id !== previous.user?.id) {
-    lastStartedVersion = undefined
-  }
   if (auth.sessionVersion !== previous.sessionVersion || auth.user?.id !== previous.user?.id
     || auth.accessToken !== previous.accessToken) ensureConnection()
 })

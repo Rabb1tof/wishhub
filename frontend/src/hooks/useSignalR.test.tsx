@@ -1,6 +1,6 @@
 import { StrictMode } from 'react'
-import { act, cleanup, render, screen } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
+import { QueryClient, QueryClientProvider, QueryObserver } from '@tanstack/react-query'
 import { MemoryRouter, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useAuthStore } from '@/store/auth'
@@ -105,6 +105,26 @@ describe('SignalR session lifecycle', () => {
     expect(await connection.tokenFactory?.()).toBe('access-refreshed')
     expect(transport.connections).toHaveLength(1)
     expect(connection.stop).not.toHaveBeenCalled()
+  })
+
+  it('recovers a message received between the initial history load and the first connection', async () => {
+    login()
+    mount()
+    const messages = ['first']
+    const history = new QueryObserver(client, {
+      queryKey: ['messages', userB.id],
+      queryFn: async () => [...messages],
+      staleTime: Infinity,
+    })
+    const unsubscribe = history.subscribe(() => {})
+    try {
+      await waitFor(() => expect(history.getCurrentResult().data).toEqual(['first']))
+      messages.push('during handshake')
+      await act(async () => { transport.connections[0].finishStart() })
+      await waitFor(() => expect(history.getCurrentResult().data).toEqual(['first', 'during handshake']))
+    } finally {
+      unsubscribe()
+    }
   })
 
   it('starts a fresh connection after terminal close when the current session refreshes', async () => {
