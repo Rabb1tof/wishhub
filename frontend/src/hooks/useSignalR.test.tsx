@@ -141,6 +141,7 @@ describe('SignalR session lifecycle', () => {
       await act(async () => {
         if (event === 'first connection') hub.finishStart()
         else hub.emit('ReceiveMessage', { senderId: userB.id, receiverId: userA.id, content: 'First message' })
+        hub.emit('ReceiveMessage', { senderId: userB.id, receiverId: userA.id, content: 'Second message' })
       })
       expect(getDialogs).toHaveBeenCalledTimes(1)
       await act(async () => { finishFirst([]) })
@@ -148,6 +149,35 @@ describe('SignalR session lifecycle', () => {
       expect(getDialogs).toHaveBeenCalledTimes(2)
     } finally {
       unsubscribe()
+    }
+  })
+
+  it('replaces a stalled background dialog fetch when a new message arrives', async () => {
+    await login()
+    mount()
+    const hub = transport.connections[0]
+    await act(async () => { hub.finishStart() })
+    let finishOld!: (data: string[]) => void
+    const oldFetch = new Promise<string[]>(resolve => { finishOld = resolve })
+    let oldSignal: AbortSignal | undefined
+    const getDialogs = vi.fn(({ signal }: { signal: AbortSignal }) => {
+      if (oldSignal) return Promise.resolve([userB.id])
+      oldSignal = signal
+      return oldFetch
+    })
+    const dialogs = new QueryObserver(client, { queryKey: ['dialogs'], initialData: [] as string[], queryFn: getDialogs })
+    const unsubscribe = dialogs.subscribe(() => {})
+    try {
+      expect(oldSignal?.aborted).toBe(false)
+      await act(async () => { hub.emit('ReceiveMessage', { senderId: userB.id, receiverId: userA.id, content: 'Hello' }) })
+      expect(oldSignal?.aborted).toBe(true)
+      expect(getDialogs).toHaveBeenCalledTimes(2)
+      expect(dialogs.getCurrentResult().data).toEqual([userB.id])
+      await act(async () => { finishOld([]) })
+      expect(dialogs.getCurrentResult().data).toEqual([userB.id])
+    } finally {
+      unsubscribe()
+      finishOld([])
     }
   })
 

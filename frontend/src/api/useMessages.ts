@@ -33,10 +33,11 @@ export function useDialogs() {
 
 export async function refreshDialogs(client: QueryClient, sessionVersion: number) {
   const query = client.getQueryCache().find({ queryKey: DIALOGS_KEY })
-  // A request already in progress can return the dialog list from before the event.
-  if (query && query.state.fetchStatus !== 'idle') await query.promise?.catch(() => undefined)
+  const hasCachedDialogs = query?.state.data !== undefined
+  // TanStack Query shares an initial fetch. Events during it need one follow-up request.
+  if (query && !hasCachedDialogs && query.state.fetchStatus !== 'idle') await query.promise?.catch(() => undefined)
   if (useAuthStore.getState().sessionVersion === sessionVersion) {
-    await client.invalidateQueries({ queryKey: DIALOGS_KEY }, { cancelRefetch: false })
+    await client.invalidateQueries({ queryKey: DIALOGS_KEY }, { cancelRefetch: hasCachedDialogs })
   }
 }
 
