@@ -1,7 +1,8 @@
 import { useState, type FormEvent } from 'react'
-import { isAxiosError } from 'axios'
+import { isAxiosError, isCancel } from 'axios'
 import { Link, useNavigate, useLocation, useSearchParams } from 'react-router-dom'
 import { useLogin } from '@/api/useAuth'
+import { SignInSupersededError } from '@/api/client'
 import { useOAuthProviders, useTelegramLogin } from '@/api/useOAuth'
 import { TelegramLoginButton } from '@/components/TelegramLoginButton'
 import { SessionStorageError } from '@/store/auth'
@@ -16,10 +17,11 @@ const ERROR_MESSAGES: Record<string, string> = {
   account_link_required: 'Войдите в существующий аккаунт и привяжите VK в настройках',
 }
 
-function loginErrorMessage(error: unknown): string {
-  if (error instanceof SessionStorageError) return error.message
+function loginErrorMessage(error: unknown, fallback = 'Неверные учетные данные'): string {
+  if (error instanceof SessionStorageError || error instanceof SignInSupersededError) return error.message
+  if (isCancel(error)) return 'Вход прерван. Попробуйте ещё раз.'
   if (isAxiosError(error) && error.response?.status === 429) return 'Слишком много попыток входа. Попробуйте позже.'
-  return 'Неверные учетные данные'
+  return fallback
 }
 
 export function LoginPage() {
@@ -143,7 +145,7 @@ export function LoginPage() {
 
             {telegramLogin.isError && (
               <p role="alert" className="text-red-500 text-sm text-center">
-                {telegramLogin.error instanceof SessionStorageError ? telegramLogin.error.message : 'Ошибка входа через Telegram'}
+                {loginErrorMessage(telegramLogin.error, 'Ошибка входа через Telegram')}
               </p>
             )}
           </div>

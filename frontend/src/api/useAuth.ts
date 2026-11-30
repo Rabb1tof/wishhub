@@ -1,26 +1,18 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { CanceledError, isAxiosError } from 'axios'
 import api from './client'
-import { useAuthStore, mapAuthResponseFromApi, syncAuthFromStorage } from '@/store/auth'
+import { useAuthStore, syncAuthFromStorage } from '@/store/auth'
+import { signIn } from './signIn'
 import { requestNotificationPermission } from '@/utils/notifications'
 import { stopConnection } from '@/hooks/useSignalR'
-import type { AuthResponseRaw, LoginRequest, RegisterRequest } from '@/types/auth'
-
-async function signIn(endpoint: string, data: LoginRequest | RegisterRequest) {
-  const version = useAuthStore.getState().sessionVersion
-  const response = await api.post<AuthResponseRaw>(endpoint, data)
-  const auth = mapAuthResponseFromApi(response.data)
-  if (!await useAuthStore.getState().setAuth(auth, version)) throw new CanceledError('Session changed')
-  requestNotificationPermission()
-  return auth
-}
+import type { LoginRequest, RegisterRequest } from '@/types/auth'
 
 export function useLogin() {
-  return useMutation({ mutationFn: (data: LoginRequest) => signIn('/auth/login', data) })
+  return useMutation({ mutationFn: (data: LoginRequest) => signIn('/auth/login', data), onSuccess: requestNotificationPermission })
 }
 
 export function useRegister() {
-  return useMutation({ mutationFn: (data: RegisterRequest) => signIn('/auth/register', data) })
+  return useMutation({ mutationFn: (data: RegisterRequest) => signIn('/auth/register', data), onSuccess: requestNotificationPermission })
 }
 
 export function useLogout() {

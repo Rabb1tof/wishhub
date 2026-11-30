@@ -1,7 +1,8 @@
 import { useState, type FormEvent } from 'react'
-import { isAxiosError } from 'axios'
+import { isAxiosError, isCancel } from 'axios'
 import { Link, useNavigate } from 'react-router-dom'
 import { useRegister } from '@/api/useAuth'
+import { SignInSupersededError } from '@/api/client'
 import { SessionStorageError } from '@/store/auth'
 
 export function RegisterPage() {
@@ -28,6 +29,14 @@ export function RegisterPage() {
       await register.mutateAsync(data)
       navigate('/')
     } catch (err) {
+      if (err instanceof SignInSupersededError) {
+        setError(`Аккаунт создан. ${err.message}`)
+        return
+      }
+      if (isCancel(err)) {
+        setError('Не удалось подтвердить регистрацию. Попробуйте войти с указанными данными.')
+        return
+      }
       if (err instanceof SessionStorageError) {
         setError(`Аккаунт создан. ${err.message} Проверьте доступ к хранилищу и войдите в аккаунт.`)
         return

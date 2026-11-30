@@ -8,7 +8,15 @@ interface SessionRequest extends InternalAxiosRequestConfig {
   retried?: boolean
 }
 
-const sessionEndpoints = new Set(['/auth/login', '/auth/register', '/auth/telegram', '/auth/refresh', '/auth/complete'])
+const signInEndpoints = ['/auth/login', '/auth/register', '/auth/telegram'] as const
+export type SignInEndpoint = typeof signInEndpoints[number]
+const sessionEndpoints = new Set([...signInEndpoints, '/auth/refresh', '/auth/complete'])
+
+export class SignInSupersededError extends CanceledError<never> {
+  constructor() {
+    super('Сессия изменилась в другой вкладке. Чтобы использовать этот аккаунт, повторите вход.')
+  }
+}
 
 const api = axios.create({ baseURL: '/api', withCredentials: false })
 let sessionController = new AbortController()
@@ -24,8 +32,13 @@ const unsubscribeAuth = useAuthStore.subscribe((current, previous) => {
 
 if (import.meta.hot) import.meta.hot.dispose(unsubscribeAuth)
 
-function requireCurrentSession(config: SessionRequest) {
-  if (config.sessionVersion !== useAuthStore.getState().sessionVersion) throw new CanceledError('Session changed')
+function requireCurrentSession(config: SessionRequest, successfulResponse = false) {
+  if (config.sessionVersion === useAuthStore.getState().sessionVersion) return
+  const path = config.url?.split('?')[0]
+  if (successfulResponse && config.method === 'post' && signInEndpoints.some(endpoint => endpoint === path)) {
+    throw new SignInSupersededError()
+  }
+  throw new CanceledError('Session changed')
 }
 
 api.interceptors.request.use((config: SessionRequest) => {
@@ -76,7 +89,7 @@ async function refreshSession(version: number, accessToken: string | null, refre
 api.interceptors.response.use(
   response => {
     syncAuthFromStorage()
-    requireCurrentSession(response.config as SessionRequest)
+    requireCurrentSession(response.config as SessionRequest, response.status >= 200 && response.status < 300)
     return response
   },
   async (error: AxiosError) => {

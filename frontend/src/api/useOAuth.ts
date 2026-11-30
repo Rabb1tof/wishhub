@@ -1,8 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import api from './client'
-import { CanceledError } from 'axios'
-import { useAuthStore, mapAuthResponseFromApi } from '@/store/auth'
-import type { AuthResponseRaw } from '@/types/auth'
+import { signIn } from './signIn'
 import type { TelegramAuthData } from '@/components/TelegramLoginButton'
 
 export interface OAuthProviders {
@@ -75,13 +73,7 @@ export function useLinkTelegram() {
 
 export function useTelegramLogin() {
   return useMutation({
-    mutationFn: async (payload: TelegramAuthData) => {
-      const version = useAuthStore.getState().sessionVersion
-      const res = await api.post<AuthResponseRaw>('/auth/telegram', mapTelegramPayload(payload))
-      const auth = mapAuthResponseFromApi(res.data)
-      if (!await useAuthStore.getState().setAuth(auth, version)) throw new CanceledError('Session changed')
-      return auth
-    },
+    mutationFn: (payload: TelegramAuthData) => signIn('/auth/telegram', mapTelegramPayload(payload)),
   })
 }
 
