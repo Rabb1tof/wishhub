@@ -78,9 +78,8 @@ export function useTelegramLogin() {
     mutationFn: async (payload: TelegramAuthData) => {
       const version = useAuthStore.getState().sessionVersion
       const res = await api.post<AuthResponseRaw>('/auth/telegram', mapTelegramPayload(payload))
-      if (useAuthStore.getState().sessionVersion !== version) throw new CanceledError('Session changed')
       const auth = mapAuthResponseFromApi(res.data)
-      useAuthStore.getState().setAuth(auth)
+      if (!await useAuthStore.getState().setAuth(auth, version)) throw new CanceledError('Session changed')
       return auth
     },
   })

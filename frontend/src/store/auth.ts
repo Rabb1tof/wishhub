@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import type { AuthResponse, AuthResponseRaw, User } from '@/types/auth'
+import { withSessionLock } from './sessionLock'
 
 interface StoredAuth {
   user: User | null
@@ -10,19 +11,26 @@ interface StoredAuth {
 
 interface AuthState extends StoredAuth {
   sessionVersion: number
-  setAuth: (payload: AuthResponse) => void
-  clearAuth: (expectedVersion?: number) => boolean
+  setAuth: (payload: AuthResponse, expectedVersion?: number, signal?: AbortSignal) => Promise<boolean>
+  clearAuth: (expectedVersion?: number) => Promise<boolean>
   refreshAuth: (payload: AuthResponse, expectedVersion: number) => boolean
-  expireAuth: (expectedVersion: number) => boolean
+  expireAuth: (expectedVersion: number) => Promise<boolean>
 }
 
 const AUTH_KEY = 'wishhub-auth'
-const loginKey = (sessionId: string) => `${AUTH_KEY}:login:${sessionId}`
+const LOGIN_PREFIX = `${AUTH_KEY}:login:`
+const loginKey = (sessionId: string) => LOGIN_PREFIX + sessionId
 let locallyExpiredSessionId: string | null = null
 const tokenKey = (sessionId: string) => `${AUTH_KEY}:tokens:${sessionId}`
 const anonymous: StoredAuth = { user: null, accessToken: null, refreshToken: null, sessionId: null }
 const record = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null
 const nonblank = (value: unknown): value is string => typeof value === 'string' && value.trim().length > 0
+
+export class SessionStorageError extends Error {
+  constructor(cause: unknown) {
+    super('Не удалось сохранить сессию: хранилище браузера недоступно или заполнено.', { cause })
+  }
+}
 
 function parseAuth(raw: string | null): StoredAuth {
   if (!raw) return anonymous
@@ -101,22 +109,32 @@ export const mapAuthResponseFromApi = (raw: AuthResponseRaw | AuthResponse): Aut
 export const useAuthStore = create<AuthState>()((set, get) => ({
   ...(readStoredAuth() ?? anonymous),
   sessionVersion: 0,
-  setAuth: ({ user, accessToken, refreshToken }) => {
+  setAuth: ({ user, accessToken, refreshToken }, expectedVersion, signal) => withSessionLock(() => {
+    if (signal?.aborted) return false
+    if (!syncAuthFromStorage()) throw new Error('Не удалось прочитать сохранённую сессию.')
     const previous = get()
+    if (expectedVersion !== undefined && previous.sessionVersion !== expectedVersion) return false
     const sessionId = Array.from(crypto.getRandomValues(new Uint8Array(16)), value => value.toString(16).padStart(2, '0')).join('')
     const next = { user, accessToken, refreshToken, sessionId }
     const previousId = readBase()?.sessionId ?? previous.sessionId
+    // Previous versions could leave more than one login record. The lock excludes pending sign-ins.
+    const oldLogins = Object.keys(localStorage).filter(key => key.startsWith(LOGIN_PREFIX))
     try {
       localStorage.setItem(loginKey(sessionId), JSON.stringify({ state: next, version: 0 }))
       localStorage.setItem(AUTH_KEY, JSON.stringify({ state: { sessionId, user }, version: 1 }))
-    } catch {
+    } catch (error) {
       removeLogin(sessionId)
-      throw new Error('Не удалось сохранить сессию: хранилище браузера недоступно или заполнено.')
+      throw error
     }
+    for (const key of oldLogins) {
+      const oldId = key.slice(LOGIN_PREFIX.length)
+      removeLogin(oldId)
+      removeTokens(oldId)
+    }
+    removeTokens(previousId) // A v0 session may have rotated tokens but no login record.
     set({ ...next, sessionVersion: previous.sessionVersion + 1 })
-    removeLogin(previousId)
-    removeTokens(previousId)
-  },
+    return true
+  }).catch((cause: unknown) => { throw new SessionStorageError(cause) }),
   clearAuth: (expectedVersion = get().sessionVersion) => get().expireAuth(expectedVersion),
   refreshAuth: ({ user, accessToken, refreshToken }, expectedVersion) => {
     if (!syncAuthFromStorage()) return false
@@ -135,7 +153,7 @@ export const useAuthStore = create<AuthState>()((set, get) => ({
     }
     return true
   },
-  expireAuth: (expectedVersion) => {
+  expireAuth: async (expectedVersion) => {
     const clearLocal = () => {
       const current = get()
       if (current.sessionVersion !== expectedVersion || !current.sessionId) return false
@@ -147,12 +165,27 @@ export const useAuthStore = create<AuthState>()((set, get) => ({
     syncAuthFromStorage()
     const current = get()
     if (current.sessionVersion !== expectedVersion || !current.user || !current.sessionId) return false
+    const sessionId = current.sessionId
+    const legacy = !!readBase()?.accessToken
+    if (legacy) {
+      // v0 stores credentials in the shared pointer. Delete it under the same lock as sign-in.
+      try {
+        return await withSessionLock(() => {
+          if (!syncAuthFromStorage() || get().sessionVersion !== expectedVersion || readBase()?.sessionId !== sessionId) return false
+          localStorage.removeItem(AUTH_KEY)
+          removeLogin(sessionId)
+          removeTokens(sessionId)
+          return clearLocal()
+        })
+      } catch {
+        // If IndexedDB is blocked, the existing per-session marker still works without a lock.
+      }
+    }
     try {
       localStorage.setItem(loginKey(current.sessionId), 'expired')
     } catch {
-      // Deleting a v1 login is enough to invalidate it. A v0 pointer still holds its own token pair.
-      const pointer = readBase()
-      if (!pointer || (pointer.sessionId === current.sessionId && pointer.accessToken)) return clearLocal()
+      if (legacy) throw new Error('Не удалось сохранить выход из аккаунта. Проверьте доступ браузера к хранилищу и повторите выход.')
+      // A v1 pointer contains no credentials without its per-session login record.
       try { localStorage.removeItem(loginKey(current.sessionId)) } catch { return clearLocal() }
     }
     locallyExpiredSessionId = current.sessionId

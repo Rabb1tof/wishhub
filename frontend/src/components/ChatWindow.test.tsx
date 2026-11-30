@@ -43,7 +43,7 @@ class ChatObserver {
 }
 
 function login(user = me) {
-  useAuthStore.getState().setAuth({
+  return useAuthStore.getState().setAuth({
     user, accessToken: 'test-access', refreshToken: 'test-refresh', expiresAt: '2099-01-01',
   })
 }
@@ -71,18 +71,18 @@ function unavailable(config: InternalAxiosRequestConfig): never {
   throw new AxiosError('Unavailable', 'ERR_BAD_RESPONSE', config)
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
   adapter = vi.fn<AxiosAdapter>()
   api.defaults.adapter = adapter
-  login()
+  await login()
   vi.stubGlobal('IntersectionObserver', ChatObserver)
 })
 
-afterEach(() => {
+afterEach(async () => {
   cleanup()
   client.clear()
-  useAuthStore.getState().clearAuth()
+  await useAuthStore.getState().clearAuth()
   onlineManager.setOnline(true)
   ChatObserver.active.clear()
   api.defaults.adapter = originalAdapter
@@ -215,7 +215,7 @@ it('refuses an offline send queued for an earlier login after the account change
       .catch((error: unknown) => error)
   })
   await waitFor(() => expect(result.current.isPaused).toBe(true))
-  act(() => login({ id: 'another', username: 'another', displayName: 'Another' }))
+  await act(async () => { await login({ id: 'another', username: 'another', displayName: 'Another' }) })
   await act(async () => {
     onlineManager.setOnline(true)
     await sent

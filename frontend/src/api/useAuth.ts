@@ -9,9 +9,8 @@ import type { AuthResponseRaw, LoginRequest, RegisterRequest } from '@/types/aut
 async function signIn(endpoint: string, data: LoginRequest | RegisterRequest) {
   const version = useAuthStore.getState().sessionVersion
   const response = await api.post<AuthResponseRaw>(endpoint, data)
-  if (useAuthStore.getState().sessionVersion !== version) throw new CanceledError('Session changed')
   const auth = mapAuthResponseFromApi(response.data)
-  useAuthStore.getState().setAuth(auth)
+  if (!await useAuthStore.getState().setAuth(auth, version)) throw new CanceledError('Session changed')
   requestNotificationPermission()
   return auth
 }
@@ -42,7 +41,7 @@ export function useLogout() {
       if (useAuthStore.getState().sessionVersion !== version) throw new CanceledError('Session changed')
       await stopConnection()
       if (useAuthStore.getState().sessionVersion !== version) throw new CanceledError('Session changed')
-      if (!useAuthStore.getState().clearAuth(version)) throw new CanceledError('Session changed')
+      if (!await useAuthStore.getState().clearAuth(version)) throw new CanceledError('Session changed')
       queryClient.clear()
     },
   })

@@ -38,9 +38,9 @@ function renderPage(path = '/wishlist') {
   )
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { retry: false } } })
-  useAuthStore.getState().setAuth({ user: owner, accessToken: 'test-token', refreshToken: 'test-refresh', expiresAt: '2099-01-01' })
+  await useAuthStore.getState().setAuth({ user: owner, accessToken: 'test-token', refreshToken: 'test-refresh', expiresAt: '2099-01-01' })
   adapter = vi.fn<AxiosAdapter>(async (config) => {
     if (config.url === '/messages/unread/count') return response(config, 0)
     if (config.url === '/users/owner' || config.url === '/users/me') return response(config, profile)
@@ -49,10 +49,10 @@ beforeEach(() => {
   })
   api.defaults.adapter = adapter
 })
-afterEach(() => {
+afterEach(async () => {
   cleanup()
   client.clear()
-  useAuthStore.getState().clearAuth()
+  await useAuthStore.getState().clearAuth()
   api.defaults.adapter = originalAdapter
   vi.restoreAllMocks()
 })

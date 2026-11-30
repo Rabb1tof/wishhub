@@ -32,13 +32,13 @@ beforeEach(async () => {
   api = (await import('./client')).default
   originalApiAdapter = api.defaults.adapter
   originalRawAdapter = axios.defaults.adapter
-  useAuthStore.getState().setAuth(auth())
+  await useAuthStore.getState().setAuth(auth())
   adapter = vi.fn<AxiosAdapter>(async config => response(config, {}))
   api.defaults.adapter = adapter
   axios.defaults.adapter = adapter
 })
-afterEach(() => {
-  useAuthStore.getState().clearAuth()
+afterEach(async () => {
+  await useAuthStore.getState().clearAuth()
   api.defaults.adapter = originalApiAdapter
   axios.defaults.adapter = originalRawAdapter
   for (const listener of storageListeners) window.removeEventListener('storage', listener)
@@ -94,7 +94,7 @@ describe('session HTTP boundaries', () => {
   })
 
   it('does not refresh an anonymous request', async () => {
-    useAuthStore.getState().clearAuth()
+    await useAuthStore.getState().clearAuth()
     adapter.mockImplementation(async config => { if(config.url === '/wishlist') throw denied(config); throw new Error('Unexpected refresh') })
     await expect(api.get('/wishlist')).rejects.toMatchObject({response: {status: 401}})
     expect(adapter).toHaveBeenCalledTimes(1)
@@ -110,7 +110,8 @@ describe('session HTTP boundaries', () => {
     })
     const result = api.get('/wishlist').catch(error => error)
     await ready.promise
-    if(next) useAuthStore.getState().setAuth(next); else useAuthStore.getState().clearAuth()
+    if (next) await useAuthStore.getState().setAuth(next)
+    else await useAuthStore.getState().clearAuth()
     late.resolve()
     expect(isCancel(await result)).toBe(true)
     expect(useAuthStore.getState().user?.id ?? null).toBe(next?.user.id ?? null)
@@ -123,7 +124,7 @@ describe('session HTTP boundaries', () => {
     adapter.mockImplementation(async config => { if(config.url?.endsWith('/auth/refresh')) { ready.resolve(); await late.promise }; throw denied(config) })
     const result = api.get('/wishlist').catch(error => error)
     await ready.promise
-    useAuthStore.getState().setAuth(auth('B'))
+    await useAuthStore.getState().setAuth(auth('B'))
     late.resolve()
     expect(isCancel(await result)).toBe(true)
     expect(useAuthStore.getState().user?.id).toBe('B')
@@ -134,7 +135,7 @@ describe('session HTTP boundaries', () => {
     adapter.mockImplementation(async config => { ready.resolve(config); await late.promise; return response(config, 'private-A') })
     const result = api.get('/messages/dialogs').catch(error => error)
     const config = await ready.promise
-    useAuthStore.getState().setAuth(auth('B'))
+    await useAuthStore.getState().setAuth(auth('B'))
     const aborted = config.signal?.aborted
     late.resolve()
     expect(aborted).toBe(true)
@@ -144,7 +145,7 @@ describe('session HTTP boundaries', () => {
     const ready = deferred<InternalAxiosRequestConfig>(); const late = deferred<void>()
     adapter.mockImplementation(async config => { ready.resolve(config); await late.promise; return response(config, 'old-result') })
     const pending = api.post('/wishlist', { name: 'A draft' }).catch(error => error)
-    useAuthStore.getState().setAuth(auth('B'))
+    await useAuthStore.getState().setAuth(auth('B'))
     const sent = await ready.promise
     late.resolve()
     const result = await pending

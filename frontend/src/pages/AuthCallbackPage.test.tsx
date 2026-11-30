@@ -57,8 +57,8 @@ function mount(entry = '/auth/callback') {
   )
 }
 
-beforeEach(() => {
-  useAuthStore.getState().clearAuth()
+beforeEach(async () => {
+  await useAuthStore.getState().clearAuth()
   vi.spyOn(api, 'post').mockResolvedValue(response(completedSession))
   vi.spyOn(api, 'get').mockImplementation(async (url) => {
     if (url === '/users/me') return response(completedSession.user)
@@ -71,10 +71,10 @@ beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(() => {})
 })
 
-afterEach(() => {
+afterEach(async () => {
   cleanup()
   vi.restoreAllMocks()
-  useAuthStore.getState().clearAuth()
+  await useAuthStore.getState().clearAuth()
 })
 
 describe('OAuth cookie completion', () => {
@@ -89,7 +89,7 @@ describe('OAuth cookie completion', () => {
   })
 
   it('keeps the existing session when the completion cookie is missing or expired', async () => {
-    useAuthStore.getState().setAuth(otherSession)
+    await useAuthStore.getState().setAuth(otherSession)
     const failure = new AxiosError('Unauthorized')
     failure.response = { status: 401 } as AxiosResponse
     vi.mocked(api.post).mockRejectedValue(failure)
@@ -132,7 +132,7 @@ describe('OAuth cookie completion', () => {
     vi.mocked(api.post).mockReturnValue(pending.promise)
     mount()
     await waitFor(() => expect(api.post).toHaveBeenCalledTimes(1))
-    act(() => { useAuthStore.getState().setAuth(otherSession) })
+    await act(async () => { await useAuthStore.getState().setAuth(otherSession) })
     await act(async () => { pending.resolve(response(completedSession)) })
     expect(useAuthStore.getState().user).toEqual(otherSession.user)
     expect(useAuthStore.getState().accessToken).toBe(otherSession.accessToken)
@@ -150,7 +150,7 @@ describe('OAuth cookie completion', () => {
     { name: 'anonymous session', initial: null },
     { name: 'existing session', initial: otherSession },
   ])('leaves loading and preserves the $name when a completed handoff cannot be saved', async ({ initial }) => {
-    if (initial) useAuthStore.getState().setAuth(initial)
+    if (initial) await useAuthStore.getState().setAuth(initial)
     const starting = useAuthStore.getState()
     const saved = localStorage.getItem('wishhub-auth')
     const setItem = Storage.prototype.setItem

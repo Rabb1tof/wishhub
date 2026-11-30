@@ -15,29 +15,30 @@ export function AuthCallbackPage() {
 
   useEffect(() => {
     if (providerError) return
-    let active = true
+    const controller = new AbortController()
     // StrictMode replays the effect. A one-use handoff must keep the same request.
     completion.current ??= completeAuth()
-    completion.current.then((session) => {
-      if (!active) return
-      if (useAuthStore.getState().sessionVersion !== startingSession.current) {
-        setCompletionError('session_changed')
-        return
-      }
+    completion.current.then(async (session) => {
+      if (controller.signal.aborted) return
       try {
-        useAuthStore.getState().setAuth(session)
+        const saved = await useAuthStore.getState().setAuth(session, startingSession.current, controller.signal)
+        if (controller.signal.aborted) return
+        if (!saved) {
+          setCompletionError('session_changed')
+          return
+        }
       } catch {
-        setCompletionError('session_storage_failed')
+        if (!controller.signal.aborted) setCompletionError('session_storage_failed')
         return
       }
       navigate('/', { replace: true })
     }, (error: unknown) => {
-      if (!active) return
+      if (controller.signal.aborted) return
       setCompletionError(isAxiosError(error) && error.response?.status === 401
         ? 'completion_expired'
         : 'completion_failed')
     })
-    return () => { active = false }
+    return () => controller.abort()
   }, [providerError, navigate])
 
   const error = providerError || completionError

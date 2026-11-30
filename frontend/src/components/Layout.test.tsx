@@ -36,9 +36,9 @@ function mount() {
   )
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
-  useAuthStore.getState().setAuth({ user, accessToken: 'test-token', refreshToken: 'test-refresh', expiresAt: '2099-01-01' })
+  await useAuthStore.getState().setAuth({ user, accessToken: 'test-token', refreshToken: 'test-refresh', expiresAt: '2099-01-01' })
   adapter = vi.fn<AxiosAdapter>(async (config) => {
     if (config.url === '/users/me') return { config, data: { ...user, wishlistPrivacy: 'public', wishlistItemCount: 0 }, status: 200, statusText: 'OK', headers: {} }
     if (config.url === '/messages/unread/count') return { config, data: 3, status: 200, statusText: 'OK', headers: {} }
@@ -48,11 +48,11 @@ beforeEach(() => {
   vi.clearAllMocks()
 })
 
-afterEach(() => {
+afterEach(async () => {
   cleanup()
   client.clear()
   api.defaults.adapter = originalAdapter
-  useAuthStore.getState().clearAuth()
+  await useAuthStore.getState().clearAuth()
   document.body.style.overflow = ''
 })
 
@@ -146,7 +146,7 @@ it('keeps a stable avatar tint and recovers from a broken avatar when its URL ch
 
 it('reloads the uploaded avatar from the current profile after remounting with the stored login user', async () => {
   const initialUser = { ...user, avatarUrl: '/avatars/old.jpg' }
-  useAuthStore.getState().setAuth({ user: initialUser, accessToken: 'test-token', refreshToken: 'test-refresh', expiresAt: '2099-01-01' })
+  await useAuthStore.getState().setAuth({ user: initialUser, accessToken: 'test-token', refreshToken: 'test-refresh', expiresAt: '2099-01-01' })
   let serverAvatar = initialUser.avatarUrl
   const normal = adapter.getMockImplementation()!
   adapter.mockImplementation(async (config) => {
@@ -178,7 +178,7 @@ it('reloads the uploaded avatar from the current profile after remounting with t
 })
 
 it('does not request a current account profile in an anonymous public layout', async () => {
-  useAuthStore.getState().clearAuth()
+  await useAuthStore.getState().clearAuth()
   render(<QueryClientProvider client={client}><MemoryRouter><Layout requireAuth={false}><h1>Public profile</h1></Layout></MemoryRouter></QueryClientProvider>)
   await act(async () => {})
   expect(screen.getByRole('heading', { name: 'Public profile' }).textContent).toBe('Public profile')

@@ -70,7 +70,7 @@ export function useChangePassword() {
       const version = useAuthStore.getState().sessionVersion
       await api.post('/users/me/password', data)
       if (useAuthStore.getState().sessionVersion !== version) throw new CanceledError('Session changed')
-      if (!useAuthStore.getState().clearAuth(version)) throw new CanceledError('Session changed')
+      if (!await useAuthStore.getState().clearAuth(version)) throw new CanceledError('Session changed')
     },
   })
 }

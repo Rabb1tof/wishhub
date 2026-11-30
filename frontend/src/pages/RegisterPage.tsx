@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react'
 import { isAxiosError } from 'axios'
 import { Link, useNavigate } from 'react-router-dom'
 import { useRegister } from '@/api/useAuth'
+import { SessionStorageError } from '@/store/auth'
 
 export function RegisterPage() {
   const [username, setUsername] = useState('')
@@ -27,6 +28,10 @@ export function RegisterPage() {
       await register.mutateAsync(data)
       navigate('/')
     } catch (err) {
+      if (err instanceof SessionStorageError) {
+        setError(`Аккаунт создан. ${err.message} Проверьте доступ к хранилищу и войдите в аккаунт.`)
+        return
+      }
       const response = isAxiosError<{
         errors?: string[] | Record<string, string[]>
         Errors?: string[] | Record<string, string[]>

@@ -50,15 +50,15 @@ function mount(element: ReactElement, path = '/') {
   )
 }
 
-beforeEach(() => {
-  useAuthStore.getState().setAuth({ user: owner, accessToken: 'test-token', refreshToken: 'test-refresh', expiresAt: '2099-01-01' })
+beforeEach(async () => {
+  await useAuthStore.getState().setAuth({ user: owner, accessToken: 'test-token', refreshToken: 'test-refresh', expiresAt: '2099-01-01' })
 })
 
-afterEach(() => {
+afterEach(async () => {
   cleanup()
   for (const client of clients.splice(0)) client.clear()
   api.defaults.adapter = originalAdapter
-  useAuthStore.getState().clearAuth()
+  await useAuthStore.getState().clearAuth()
 })
 
 describe('ItemImage', () => {

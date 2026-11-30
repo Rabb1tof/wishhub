@@ -41,10 +41,10 @@ function mount(path: string) {
     <Route path="/login" element={<p>Login page</p>} />
   </Routes><Location /></MemoryRouter></QueryClientProvider>)
 }
-beforeEach(() => {
+beforeEach(async () => {
   client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { retry: false } } })
   profile = { ...owner, bio: 'Saved bio', wishlistPrivacy: 'friendsOnly', wishlistItemCount: 0, friendshipStatus: null }
-  useAuthStore.getState().setAuth({ user: owner, accessToken: 'test-token', refreshToken: 'test-refresh', expiresAt: '2099-01-01' })
+  await useAuthStore.getState().setAuth({ user: owner, accessToken: 'test-token', refreshToken: 'test-refresh', expiresAt: '2099-01-01' })
   Element.prototype.scrollIntoView = vi.fn()
   adapter = vi.fn<AxiosAdapter>(async (config) => {
     if (config.url === '/messages/unread/count') return response(config, 0)
@@ -57,7 +57,7 @@ beforeEach(() => {
   })
   api.defaults.adapter = adapter
 })
-afterEach(() => { cleanup(); client.clear(); api.defaults.adapter = originalAdapter; useAuthStore.getState().clearAuth(); vi.restoreAllMocks() })
+afterEach(async () => { cleanup(); client.clear(); api.defaults.adapter = originalAdapter; await useAuthStore.getState().clearAuth(); vi.restoreAllMocks() })
 
 it('preserves dirty settings and selected privacy after an avatar refetch', async () => {
   const normal = adapter.getMockImplementation()!
@@ -212,7 +212,7 @@ it('removes an accepted friend by user id and refreshes the list', async () => {
 })
 
 it('renders a public profile without protected unread requests or login redirection', async () => {
-  useAuthStore.getState().clearAuth()
+  await useAuthStore.getState().clearAuth()
   adapter.mockImplementation(async (config) => {
     if (config.url === '/users/friend') return response(config, { ...profile, ...friend })
     if (config.url === '/wishlist/user/friend') return response(config, [{ id: 'gift', url: 'https://shop.example/gift', name: 'Public gift', imageUrl: null, price: null, currency: 'RUB', source: 'Unknown', sortOrder: 0, createdAt: '2026-10-30T00:00:00Z', isReserved: false, isReservedByMe: false, reservedBy: null }])
@@ -260,7 +260,7 @@ it('ignores a completed password request from the previous session', async () =>
       .then(() => null, (error: unknown) => error)
   })
   await waitFor(() => expect(adapter).toHaveBeenCalledTimes(1))
-  act(() => useAuthStore.getState().setAuth({ user: second, accessToken: 'second-access', refreshToken: 'second-refresh', expiresAt: '2026-10-31T00:00:00Z' }))
+  await act(async () => { await useAuthStore.getState().setAuth({ user: second, accessToken: 'second-access', refreshToken: 'second-refresh', expiresAt: '2026-10-31T00:00:00Z' }) })
   const version = useAuthStore.getState().sessionVersion
   await act(async () => { finish(); await outcome })
   expect(await outcome).toMatchObject({ code: 'ERR_CANCELED' })
@@ -268,7 +268,7 @@ it('ignores a completed password request from the previous session', async () =>
 })
 
 it('opens all public wishlist items from an anonymous profile without protected requests', async () => {
-  useAuthStore.getState().clearAuth()
+  await useAuthStore.getState().clearAuth()
   const items = Array.from({ length: 4 }, (_, index) => ({
     id: `gift-${index}`, url: `https://shop.example/gift-${index}`, name: `Public gift ${index + 1}`,
     imageUrl: null, price: null, currency: 'RUB', source: 'Unknown', sortOrder: index,

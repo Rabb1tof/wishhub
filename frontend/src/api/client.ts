@@ -66,7 +66,7 @@ async function refreshSession(version: number, accessToken: string | null, refre
     if (current.sessionVersion !== version || signal.aborted) throw new CanceledError('Session changed')
     if (current.accessToken !== accessToken || current.refreshToken !== refreshToken) return
     // Expire only the failed login, never overwrite another tab's login pointer.
-    current.expireAuth(version)
+    await current.expireAuth(version)
     throw error
   } finally {
     if (refreshing?.version === version) refreshing = null

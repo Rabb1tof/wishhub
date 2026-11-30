@@ -4,6 +4,7 @@ import { Link, useNavigate, useLocation, useSearchParams } from 'react-router-do
 import { useLogin } from '@/api/useAuth'
 import { useOAuthProviders, useTelegramLogin } from '@/api/useOAuth'
 import { TelegramLoginButton } from '@/components/TelegramLoginButton'
+import { SessionStorageError } from '@/store/auth'
 
 const ERROR_MESSAGES: Record<string, string> = {
   vk_not_configured: 'Вход через VK не настроен',
@@ -13,6 +14,12 @@ const ERROR_MESSAGES: Record<string, string> = {
   user_not_found: 'Пользователь не найден',
   user_create_failed: 'Не удалось создать пользователя',
   account_link_required: 'Войдите в существующий аккаунт и привяжите VK в настройках',
+}
+
+function loginErrorMessage(error: unknown): string {
+  if (error instanceof SessionStorageError) return error.message
+  if (isAxiosError(error) && error.response?.status === 429) return 'Слишком много попыток входа. Попробуйте позже.'
+  return 'Неверные учетные данные'
 }
 
 export function LoginPage() {
@@ -88,9 +95,7 @@ export function LoginPage() {
 
           {login.isError && (
             <p role="alert" className="text-red-500 text-sm">
-              {isAxiosError(login.error) && login.error.response?.status === 429
-                ? 'Слишком много попыток входа. Попробуйте позже.'
-                : 'Неверные учетные данные'}
+              {loginErrorMessage(login.error)}
             </p>
           )}
 
@@ -137,8 +142,8 @@ export function LoginPage() {
             )}
 
             {telegramLogin.isError && (
-              <p className="text-red-500 text-sm text-center">
-                Ошибка входа через Telegram
+              <p role="alert" className="text-red-500 text-sm text-center">
+                {telegramLogin.error instanceof SessionStorageError ? telegramLogin.error.message : 'Ошибка входа через Telegram'}
               </p>
             )}
           </div>

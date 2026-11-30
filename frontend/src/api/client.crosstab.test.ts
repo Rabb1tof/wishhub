@@ -59,7 +59,7 @@ async function loadTab(name: string): Promise<Tab> {
 
 async function twoTabs() {
   const first = await loadTab('first')
-  first.store.getState().setAuth(session())
+  await first.store.getState().setAuth(session())
   const second = await loadTab('second')
   expect(second.store).not.toBe(first.store)
   expect(second.api).not.toBe(first.api)
@@ -157,8 +157,8 @@ describe('cross-tab session HTTP boundaries', () => {
     const result = startRequest(first)
     try {
       await vi.waitFor(() => expect(locks.request).toHaveBeenCalledTimes(2))
-      if (next) second.store.getState().setAuth(next)
-      else second.store.getState().clearAuth()
+      if (next) await second.store.getState().setAuth(next)
+      else await second.store.getState().clearAuth()
       // JSDOM does not send StorageEvent for this shared storage write.
       expect(first.store.getState().user?.id).toBe('A')
       held.release()
@@ -179,7 +179,7 @@ describe('cross-tab session HTTP boundaries', () => {
     const result = startRequest(first)
     try {
       await vi.waitFor(() => expect(refreshAdapter).toHaveBeenCalledTimes(1))
-      second.store.getState().clearAuth()
+      await second.store.getState().clearAuth()
       expect(first.store.getState().user?.id).toBe('A')
       delayed.release()
       const settled = await result
@@ -199,7 +199,7 @@ describe('cross-tab session HTTP boundaries', () => {
     const result = startRequest(first)
     try {
       await vi.waitFor(() => expect(refreshAdapter).toHaveBeenCalledTimes(1))
-      second.store.getState().setAuth(session('B'))
+      await second.store.getState().setAuth(session('B'))
       expect(first.store.getState().user?.id).toBe('A')
       delayed.release()
       const settled = await result

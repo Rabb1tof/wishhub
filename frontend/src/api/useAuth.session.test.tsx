@@ -23,20 +23,20 @@ const originalAdapter=api.defaults.adapter
 const originalRawAdapter=axios.defaults.adapter
 let adapter:ReturnType<typeof vi.fn<AxiosAdapter>>
 let locksDescriptor:PropertyDescriptor|undefined
-beforeEach(()=>{
+beforeEach(async () => {
   locksDescriptor=Object.getOwnPropertyDescriptor(navigator,'locks')
   Object.defineProperty(navigator,'locks',{configurable:true,value:{
     request:(_name:string,_options:LockOptions,callback:()=>Promise<void>)=>callback(),
   }})
-  useAuthStore.getState().setAuth(auth('A'))
+  await useAuthStore.getState().setAuth(auth('A'))
   vi.mocked(stopConnection).mockClear()
   adapter=vi.fn<AxiosAdapter>(async c=>response(c,{}))
   api.defaults.adapter=adapter
   axios.defaults.adapter=adapter
 })
-afterEach(()=>{
+afterEach(async () => {
   cleanup()
-  useAuthStore.getState().clearAuth()
+  await useAuthStore.getState().clearAuth()
   api.defaults.adapter=originalAdapter
   axios.defaults.adapter=originalRawAdapter
   if(locksDescriptor)Object.defineProperty(navigator,'locks',locksDescriptor)
@@ -51,7 +51,10 @@ describe('session changes and mutations',()=>{
     const ready=deferred<AbortSignal>(); const late=deferred<string>()
     const pending=client.fetchQuery({queryKey:['messages','peer'],queryFn:({signal})=>{ready.resolve(signal);return late.promise}}).catch(e=>e)
     const signal=await ready.promise
-    act(()=>{if(next)useAuthStore.getState().setAuth(next);else useAuthStore.getState().clearAuth()})
+    await act(async () => {
+      if (next) await useAuthStore.getState().setAuth(next)
+      else await useAuthStore.getState().clearAuth()
+    })
     expect(signal.aborted).toBe(true)
     expect(client.getQueryData(['dialogs'])).toBeUndefined()
     late.resolve('old-data')
@@ -80,7 +83,10 @@ describe('session changes and mutations',()=>{
     act(()=>{pending=result.current.mutateAsync(new File(['x'],'photo.png',{type:'image/png'})).catch(e=>e)})
     await ready.promise
     unmount()
-    act(()=>{useAuthStore.getState().clearAuth();useAuthStore.getState().setAuth(auth('B'))})
+    await act(async () => {
+      await useAuthStore.getState().clearAuth()
+      await useAuthStore.getState().setAuth(auth('B'))
+    })
     await act(async()=>{late.resolve();await pending})
     expect(useAuthStore.getState()).toMatchObject({user:{id:'B'},accessToken:'access-B',refreshToken:'refresh-B'})
     expect(useAuthStore.getState().user?.avatarUrl).toBeUndefined()
@@ -109,10 +115,10 @@ describe('session changes and mutations',()=>{
     expect(result.current.getQueryData(['dialogs'])).toEqual(['current-A'])
   })
 
-  it('removes private notification state when changing account', () => {
+  it('removes private notification state when changing account', async () => {
     renderHook(()=>useQueryClient(),{wrapper:QueryProvider})
     useNotificationStore.setState({notifications:[{id:'A-notification',type:'new_message',title:'A',message:'private-A',isRead:false,createdAt:'2026-01-01'}],unreadCount:1})
-    act(()=>useAuthStore.getState().setAuth(auth('B')))
+    await act(async () => { await useAuthStore.getState().setAuth(auth('B')) })
     expect(useNotificationStore.getState()).toMatchObject({notifications:[],unreadCount:0})
   })
 
@@ -127,7 +133,7 @@ describe('session changes and mutations',()=>{
       else pending=result.current.telegram.mutateAsync({id:1,first_name:'A',auth_date:1,hash:'fixture'}).catch(e=>e)
     })
     await ready.promise
-    act(()=>useAuthStore.getState().setAuth(auth('B')))
+    await act(async () => { await useAuthStore.getState().setAuth(auth('B')) })
     await act(async()=>{late.resolve();expect(await pending).toMatchObject({code:'ERR_CANCELED'})})
     expect(useAuthStore.getState()).toMatchObject({user:{id:'B'},accessToken:'access-B',refreshToken:'refresh-B'})
   })
@@ -171,7 +177,7 @@ describe('session changes and mutations',()=>{
     let pending!:Promise<unknown>
     act(()=>{pending=result.current.mutateAsync().catch(error=>error)})
     await ready.promise
-    act(()=>useAuthStore.getState().setAuth(auth('B')))
+    await act(async () => { await useAuthStore.getState().setAuth(auth('B')) })
     const base=localStorage.getItem('wishhub-auth')
     await act(async()=>{late.resolve();expect(await pending).toMatchObject({code:'ERR_CANCELED'})})
     expect(useAuthStore.getState()).toMatchObject({user:{id:'B'},accessToken:'access-B',refreshToken:'refresh-B'})
@@ -187,7 +193,7 @@ describe('session changes and mutations',()=>{
     let pending!:Promise<unknown>
     act(()=>{pending=result.current.mutateAsync().catch(error=>error)})
     await stopping.promise
-    act(()=>useAuthStore.getState().setAuth(auth('B')))
+    await act(async () => { await useAuthStore.getState().setAuth(auth('B')) })
     await act(async()=>{stopped.resolve();expect(await pending).toMatchObject({code:'ERR_CANCELED'})})
     expect(useAuthStore.getState()).toMatchObject({user:{id:'B'},accessToken:'access-B',refreshToken:'refresh-B'})
   })
