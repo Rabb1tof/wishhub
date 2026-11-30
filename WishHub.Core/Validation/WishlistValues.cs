@@ -1,9 +1,10 @@
 using System.ComponentModel.DataAnnotations;
+using System.Text.RegularExpressions;
 using WishHub.Core.Entities;
 
 namespace WishHub.Core.Validation;
 
-public static class WishlistValues
+public static partial class WishlistValues
 {
     public static bool TryNormalizeUrl(string? value, out string normalized)
     {
@@ -94,17 +95,25 @@ public static class WishlistValues
 
     public static ProductSource GetSource(string normalizedUrl)
     {
-        var host = new Uri(normalizedUrl).IdnHost;
+        var uri = new Uri(normalizedUrl);
+        var host = uri.IdnHost;
         bool Matches(string domain) => host.Equals(domain, StringComparison.OrdinalIgnoreCase) ||
             host.EndsWith("." + domain, StringComparison.OrdinalIgnoreCase);
         if (Matches("wildberries.ru") || Matches("wb.ru"))
             return ProductSource.Wildberries;
         if (Matches("ozon.ru") || Matches("ozon.com"))
             return ProductSource.Ozon;
-        if (Matches("market.yandex.ru"))
+        if (Matches("market.yandex.ru") || IsYandexMarketAlias(uri))
             return ProductSource.YandexMarket;
         return ProductSource.Unknown;
     }
+
+    public static bool IsYandexMarketAlias(Uri uri) =>
+        uri.Scheme is "http" or "https" && uri.IsDefaultPort && uri.UserInfo.Length == 0 &&
+        uri.IdnHost == "ya.cc" && MarketAliasPath().IsMatch(uri.AbsolutePath);
+
+    [GeneratedRegex(@"^/m/[A-Za-z0-9_-]{1,64}/?$", RegexOptions.CultureInvariant)]
+    private static partial Regex MarketAliasPath();
 }
 
 [AttributeUsage(AttributeTargets.Property)]

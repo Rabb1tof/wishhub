@@ -24,6 +24,7 @@ export default defineConfig(({ mode }) => {
 
   return {
     plugins: [react()],
+    test: { setupFiles: ['fake-indexeddb/auto'] },
     resolve: {
       alias: {
         '@': path.resolve(__dirname, './src'),

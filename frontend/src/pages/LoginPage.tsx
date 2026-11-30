@@ -1,8 +1,11 @@
 import { useState, type FormEvent } from 'react'
+import { isAxiosError, isCancel } from 'axios'
 import { Link, useNavigate, useLocation, useSearchParams } from 'react-router-dom'
 import { useLogin } from '@/api/useAuth'
+import { SignInSupersededError } from '@/api/client'
 import { useOAuthProviders, useTelegramLogin } from '@/api/useOAuth'
 import { TelegramLoginButton } from '@/components/TelegramLoginButton'
+import { SessionStorageError } from '@/store/auth'
 
 const ERROR_MESSAGES: Record<string, string> = {
   vk_not_configured: 'Вход через VK не настроен',
@@ -11,6 +14,14 @@ const ERROR_MESSAGES: Record<string, string> = {
   invalid_state: 'Сессия OAuth истекла, попробуйте снова',
   user_not_found: 'Пользователь не найден',
   user_create_failed: 'Не удалось создать пользователя',
+  account_link_required: 'Войдите в существующий аккаунт и привяжите VK в настройках',
+}
+
+function loginErrorMessage(error: unknown, fallback = 'Неверные учетные данные'): string {
+  if (error instanceof SessionStorageError || error instanceof SignInSupersededError) return error.message
+  if (isCancel(error)) return 'Вход прерван. Попробуйте ещё раз.'
+  if (isAxiosError(error) && error.response?.status === 429) return 'Слишком много попыток входа. Попробуйте позже.'
+  return fallback
 }
 
 export function LoginPage() {
@@ -85,7 +96,9 @@ export function LoginPage() {
           </div>
 
           {login.isError && (
-            <p className="text-red-500 text-sm">Неверные учетные данные</p>
+            <p role="alert" className="text-red-500 text-sm">
+              {loginErrorMessage(login.error)}
+            </p>
           )}
 
           <button
@@ -131,8 +144,8 @@ export function LoginPage() {
             )}
 
             {telegramLogin.isError && (
-              <p className="text-red-500 text-sm text-center">
-                Ошибка входа через Telegram
+              <p role="alert" className="text-red-500 text-sm text-center">
+                {loginErrorMessage(telegramLogin.error, 'Ошибка входа через Telegram')}
               </p>
             )}
           </div>
