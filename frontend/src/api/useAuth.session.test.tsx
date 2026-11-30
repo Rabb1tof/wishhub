@@ -110,7 +110,7 @@ describe('session changes and mutations',()=>{
   it.each([
     { action: 'logout', endpoint: '/auth/logout', button: 'Выйти' },
     { action: 'password change', endpoint: '/users/me/password', button: 'Изменить пароль' },
-  ])('shows the local-only logout warning on the login page after $action', async ({ endpoint, button }) => {
+  ])('shows the warning after $action until another tab persists logout', async ({ endpoint, button }) => {
     const { sessionId } = useAuthStore.getState()
     localStorage.removeItem(`wishhub-auth:login:${sessionId}`)
     localStorage.setItem('wishhub-auth', JSON.stringify({ state: { ...auth('A'), sessionId }, version: 0 }))
@@ -137,6 +137,12 @@ describe('session changes and mutations',()=>{
       expect(screen.getByRole('alert').textContent).toContain('после перезагрузки аккаунт может открыться снова')
       expect(useAuthStore.getState()).toMatchObject({ user: null, accessToken: null, refreshToken: null })
       expect(adapter.mock.calls.filter(([config]) => config.method === 'post').map(([config]) => config.url)).toEqual([endpoint])
+      act(() => {
+        localStorage.removeItem('wishhub-auth')
+        window.dispatchEvent(new StorageEvent('storage', { key: 'wishhub-auth', storageArea: localStorage }))
+      })
+      expect(screen.queryByRole('alert')).toBeNull()
+      expect(screen.getByRole('heading', { name: 'Вход' })).toBeTruthy()
     } finally {
       full.mockRestore()
       denied.mockRestore()

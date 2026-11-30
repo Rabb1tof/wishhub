@@ -64,7 +64,6 @@ function readStoredAuth(): StoredAuth | undefined {
     const base = readBase()
     if (!base) return undefined
     if (!base.sessionId || !base.user) return base
-    if (base.sessionId === locallyExpiredSessionId) return anonymous
     // The login record is created only by sign-in. A delayed token rotation cannot recreate it.
     const login = localStorage.getItem(loginKey(base.sessionId))
     if (login === 'expired') return anonymous
@@ -206,15 +205,19 @@ export const useAuthStore = create<AuthState>()((set, get) => ({
 }))
 
 export function syncAuthFromStorage(): boolean {
-  const stored = readStoredAuth()
-  if (!stored) return false
+  const persisted = readStoredAuth()
+  if (!persisted) return false
+  // Apply the local block after reading storage so a durable logout can clear the warning.
+  const visible = persisted.sessionId && persisted.sessionId === locallyExpiredSessionId ? anonymous : persisted
   const current = useAuthStore.getState()
-  const changedSession = stored.sessionId !== current.sessionId || stored.user?.id !== current.user?.id
+  const changedSession = visible.sessionId !== current.sessionId || visible.user?.id !== current.user?.id
   if (changedSession) {
-    useAuthStore.setState({ ...stored, sessionVersion: current.sessionVersion + 1, logoutNotPersisted: false })
-  } else if (stored.accessToken !== current.accessToken || stored.refreshToken !== current.refreshToken) {
+    useAuthStore.setState({ ...visible, sessionVersion: current.sessionVersion + 1, logoutNotPersisted: false })
+  } else if (visible.accessToken !== current.accessToken || visible.refreshToken !== current.refreshToken) {
     // Keep local profile edits and the existing cache during a token rotation.
-    useAuthStore.setState({ accessToken: stored.accessToken, refreshToken: stored.refreshToken })
+    useAuthStore.setState({ accessToken: visible.accessToken, refreshToken: visible.refreshToken })
+  } else if (current.logoutNotPersisted && !persisted.sessionId) {
+    useAuthStore.setState({ logoutNotPersisted: false })
   }
   return true
 }
@@ -222,7 +225,8 @@ export function syncAuthFromStorage(): boolean {
 if (typeof window !== 'undefined') {
   const onStorage = (event: StorageEvent) => {
     try { if (event.storageArea !== window.localStorage) return } catch { return }
-    const sessionId = useAuthStore.getState().sessionId
+    const current = useAuthStore.getState()
+    const sessionId = current.sessionId ?? (current.logoutNotPersisted ? locallyExpiredSessionId : null)
     if (event.key === null || event.key === AUTH_KEY || (sessionId && (event.key === tokenKey(sessionId) || event.key === loginKey(sessionId)))) syncAuthFromStorage()
   }
   window.addEventListener('storage', onStorage)

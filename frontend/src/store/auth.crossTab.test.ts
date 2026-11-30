@@ -131,6 +131,47 @@ describe('cross-tab auth storage', () => {
     expect(useAuthStore.getState()).toMatchObject({ user: { id: 'B' }, logoutNotPersisted: false })
   })
 
+  it.each([
+    { version: 0, change: 'pointer removal', key: () => AUTH_KEY, value: () => null },
+    { version: 0, change: 'login expiry', key: loginKey, value: () => 'expired' },
+    { version: 1, change: 'login removal', key: loginKey, value: () => null },
+    { version: 1, change: 'token expiry', key: tokenKey, value: (sessionId: string) => JSON.stringify({ sessionId, userId: 'A', expired: true }) },
+  ])('clears a local-only logout warning after confirmed v$version $change', async ({ version, key, value }) => {
+    if (version === 0) {
+      localStorage.setItem(AUTH_KEY, JSON.stringify(envelope('A', 'legacy')))
+      syncAuthFromStorage()
+    } else await useAuthStore.getState().setAuth(auth())
+    const sessionId = useAuthStore.getState().sessionId!
+    const denied = () => { throw new DOMException('Denied', 'SecurityError') }
+    const open = vi.spyOn(indexedDB, 'open').mockImplementation(denied)
+    const write = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(denied)
+    const remove = vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(denied)
+    expect(await useAuthStore.getState().clearAuth()).toBe(true)
+    open.mockRestore()
+    write.mockRestore()
+    remove.mockRestore()
+
+    const localLogout = useAuthStore.getState()
+    expect(localLogout).toMatchObject({ user: null, accessToken: null, refreshToken: null, logoutNotPersisted: true })
+    localStorage.setItem(tokenKey(sessionId), JSON.stringify(tokens('A', sessionId)))
+    storageEvent(tokenKey(sessionId))
+    expect(useAuthStore.getState()).toBe(localLogout)
+
+    const changedKey = key(sessionId)
+    const storedValue = value(sessionId)
+    if (storedValue === null) localStorage.removeItem(changedKey)
+    else localStorage.setItem(changedKey, storedValue)
+
+    const read = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(denied)
+    storageEvent(changedKey)
+    expect(useAuthStore.getState()).toBe(localLogout)
+    read.mockRestore()
+    storageEvent(changedKey)
+    expect(useAuthStore.getState()).toMatchObject({
+      user: null, accessToken: null, refreshToken: null, logoutNotPersisted: false, sessionVersion: localLogout.sessionVersion,
+    })
+  })
+
   it.each(['available', 'denied'])('preserves rotated legacy tokens during automatic expiry with IndexedDB %s', async (storage) => {
     localStorage.setItem(AUTH_KEY, JSON.stringify(envelope('A', 'legacy')))
     syncAuthFromStorage()
