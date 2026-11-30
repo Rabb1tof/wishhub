@@ -8,7 +8,8 @@ import { ChatWindow } from '@/components/ChatWindow'
 export function MessagesPage() {
   const [searchParams, setSearchParams] = useSearchParams()
   const selectedUserId = searchParams.get('user')
-  const { data: dialogs, isLoading: dialogsLoading } = useDialogs()
+  const dialogsQuery = useDialogs()
+  const dialogs = dialogsQuery.data
 
   const { data: friends } = useFriends()
   const selectedUser = dialogs?.find((d) => d.user.id === selectedUserId)?.user
@@ -21,8 +22,17 @@ export function MessagesPage() {
           {/* Dialogs List */}
           <div className="w-1/3 border-r overflow-y-auto">
             <h2 className="p-4 font-bold border-b">Диалоги</h2>
-            {dialogsLoading ? (
-              <p className="p-4 text-gray-600">Загрузка...</p>
+            {dialogsQuery.isPending ? (
+              <p role="status" className="p-4 text-gray-600">
+                {dialogsQuery.isPaused ? 'Ожидание подключения к сети…' : 'Загрузка…'}
+              </p>
+            ) : dialogsQuery.isLoadingError ? (
+              <div className="space-y-2 p-4">
+                <p role="alert">Не удалось загрузить диалоги.</p>
+                <button type="button" className="wh-button wh-button--quiet" onClick={() => void dialogsQuery.refetch()}>
+                  Повторить
+                </button>
+              </div>
             ) : dialogs?.length === 0 ? (
               <p className="p-4 text-gray-500">Нет диалогов</p>
             ) : (

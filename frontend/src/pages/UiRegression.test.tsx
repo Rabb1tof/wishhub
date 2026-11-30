@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { AxiosError } from 'axios'
 import type { AxiosAdapter, InternalAxiosRequestConfig } from 'axios'
@@ -163,6 +163,65 @@ it.each([
   expect((await screen.findByRole('alert')).textContent).toBe(message)
   if (label === 'profile') expect((screen.getByLabelText('Отображаемое имя') as HTMLInputElement).value).toBe('Keep me')
   if (label === 'password') expect((screen.getByLabelText('Новый пароль') as HTMLInputElement).value).toBe('New-password1!')
+})
+
+it('recovers the dialog list on manual retry after both initial requests time out', async () => {
+  client.setQueryDefaults(['dialogs'], { retry: 1, retryDelay: 0 })
+  const normal = adapter.getMockImplementation()!
+  let attempts = 0
+  adapter.mockImplementation(async config => {
+    if (config.url !== '/messages/dialogs') return normal(config)
+    attempts++
+    if (attempts <= 2) throw new AxiosError('Request timed out', 'ECONNABORTED', config)
+    return response(config, [{ user: friend, unreadCount: 0 }])
+  })
+
+  mount('/messages')
+  expect((await screen.findByRole('alert')).textContent).toBe('Не удалось загрузить диалоги.')
+  expect(attempts).toBe(2)
+  expect(screen.queryByText('Нет диалогов')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Повторить' }))
+
+  await screen.findByRole('button', { name: /Friend/ })
+  expect(attempts).toBe(3)
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Повторить' })).toBeNull()
+})
+
+it('resumes the initial dialog request when the network returns', async () => {
+  const wasOnline = onlineManager.isOnline()
+  onlineManager.setOnline(false)
+  try {
+    mount('/messages')
+    await screen.findByText('Ожидание подключения к сети…')
+    expect(adapter.mock.calls.some(([config]) => config.url === '/messages/dialogs')).toBe(false)
+    act(() => onlineManager.setOnline(true))
+    await screen.findByText('Нет диалогов')
+    expect(adapter.mock.calls.filter(([config]) => config.url === '/messages/dialogs')).toHaveLength(1)
+  } finally {
+    onlineManager.setOnline(wasOnline)
+  }
+})
+
+it.each([true, false])('keeps the cached dialog list on background failure (empty: %s)', async (empty) => {
+  const normal = adapter.getMockImplementation()!
+  let attempts = 0
+  adapter.mockImplementation(async config => {
+    if (config.url !== '/messages/dialogs') return normal(config)
+    attempts++
+    if (attempts > 1) fail(config)
+    return response(config, empty ? [] : [{ user: friend, unreadCount: 0 }])
+  })
+
+  mount('/messages')
+  const label = empty ? 'Нет диалогов' : 'Friend'
+  await screen.findByText(label)
+  await act(() => client.invalidateQueries({ queryKey: ['dialogs'] }))
+
+  expect(attempts).toBe(2)
+  expect(screen.getByText(label)).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Повторить' })).toBeNull()
+  expect(screen.queryByRole('alert')).toBeNull()
 })
 
 it('starts the first conversation with a selected friend who has no dialog', async () => {
