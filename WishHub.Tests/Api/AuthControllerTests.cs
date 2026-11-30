@@ -6,6 +6,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IdentityModel.Tokens;
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using Microsoft.AspNetCore.Mvc.Testing;
 using WishHub.Api;
@@ -152,6 +153,31 @@ public class AuthControllerTests : IClassFixture<WebApplicationFactory<Program>>
 
         // Assert
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
+
+    [Theory]
+    [InlineData("expired")]
+    [InlineData("invalid")]
+    public async Task OptionalViewerReads_RejectedBearer_ChallengesBeforeServingGuestResponse(string credential)
+    {
+        using var client = _factory.CreateClient();
+        var configuration = _factory.Services.GetRequiredService<IConfiguration>();
+        var ownerId = Guid.NewGuid();
+        var token = new JwtSecurityToken(configuration["Jwt:Issuer"], configuration["Jwt:Audience"],
+            [new Claim(ClaimTypes.NameIdentifier, ownerId.ToString())],
+            expires: DateTime.UtcNow.AddHours(-1),
+            signingCredentials: new SigningCredentials(
+                new SymmetricSecurityKey(Encoding.ASCII.GetBytes(configuration["Jwt:Secret"]!)), SecurityAlgorithms.HmacSha256));
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
+            credential == "expired" ? new JwtSecurityTokenHandler().WriteToken(token) : "not-a-jwt");
+
+        foreach (var path in new[] { $"/api/wishlist/user/{ownerId}", $"/api/users/{ownerId:N}",
+                     "/api/users/search?q=demo", $"/api/wishlist-images/{ownerId}/{Guid.NewGuid():N}.jpg" })
+        {
+            using var response = await client.GetAsync(path);
+            Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+            Assert.Contains(response.Headers.WwwAuthenticate, challenge => challenge.Scheme == "Bearer");
+        }
     }
 
     [Fact]

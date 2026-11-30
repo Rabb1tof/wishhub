@@ -1,5 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using Microsoft.AspNetCore.Authorization;
+using WishHub.Api.Authentication;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Http;
 using System.Security.Claims;
@@ -22,7 +23,7 @@ public class WishlistController(IWishlistService wishlistService) : ControllerBa
         return Ok(await wishlistService.GetItemsAsync(userId, userId, ct));
     }
 
-    [AllowAnonymous]
+    [OptionalViewer]
     [HttpGet("user/{userId:guid}")]
     public async Task<ActionResult<IReadOnlyList<WishlistItemDto>>> GetUserWishlist(Guid userId, CancellationToken ct)
     {

@@ -27,6 +27,7 @@ public class UsersController : ControllerBase
         return userIdClaim != null ? Guid.Parse(userIdClaim) : null;
     }
 
+    [OptionalViewer]
     [HttpGet("{username}")]
     public async Task<ActionResult<UserProfileDto>> GetProfile(string username)
     {
@@ -101,6 +102,7 @@ public class UsersController : ControllerBase
         return Ok(new { avatarUrl });
     }
 
+    [OptionalViewer]
     [HttpGet("search")]
     public async Task<ActionResult<IReadOnlyList<UserProfileDto>>> Search([FromQuery] string q)
     {

@@ -227,6 +227,15 @@ public class OAuthController : ControllerBase
                 AvatarUrl = userInfo?.Avatar,
                 CreatedAt = DateTime.UtcNow,
                 EmailConfirmed = !string.IsNullOrEmpty(email),
+                // Identity's EF store saves the new account and its only sign-in method together.
+                ExternalLogins = [new UserExternalLogin
+                {
+                    Id = Guid.NewGuid(),
+                    Provider = ProviderVk,
+                    ExternalId = externalId,
+                    AccessToken = tokenData.AccessToken,
+                    LinkedAt = DateTime.UtcNow,
+                }],
             };
 
             var createResult = await _userManager.CreateAsync(user);
@@ -236,17 +245,6 @@ public class OAuthController : ControllerBase
                     string.Join("; ", createResult.Errors.Select(e => e.Description)));
                 return RedirectToFrontend("/login", ("error", "user_create_failed"));
             }
-
-            _dbContext.ExternalLogins.Add(new UserExternalLogin
-            {
-                Id = Guid.NewGuid(),
-                UserId = user.Id,
-                Provider = ProviderVk,
-                ExternalId = externalId,
-                AccessToken = tokenData.AccessToken,
-                LinkedAt = DateTime.UtcNow,
-            });
-            await _dbContext.SaveChangesAsync(ct);
         }
 
         return await IssueTokensAndRedirectAsync(user, ct);

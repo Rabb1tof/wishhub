@@ -68,7 +68,7 @@ public sealed class AuthSessionLifecycleTests : IAsyncLifetime
                         options.User.RequireUniqueEmail = true;
                     })
                     .AddEntityFrameworkStores<AppDbContext>();
-                services.AddHttpClient();
+                services.AddHttpClient(string.Empty).ConfigurePrimaryHttpMessageHandler(() => new VkTestHandler());
                 services.AddScoped<ITokenService, TokenService>();
                 services.AddSingleton(new WishHub.Infrastructure.Storage.AvatarStorage(
                     Path.Combine(Path.GetTempPath(), "wishhub-auth-avatars-" + Guid.NewGuid().ToString("N"))));
@@ -247,6 +247,58 @@ public sealed class AuthSessionLifecycleTests : IAsyncLifetime
                 new ChangePasswordRequest { CurrentPassword = "Wrong-Password123!", NewPassword = "Local-NewPassword456!" }));
         Assert.Equal(HttpStatusCode.OK,
             (await _client.PostAsJsonAsync("/api/auth/refresh", new { session.RefreshToken })).StatusCode);
+    }
+
+    [Fact]
+    public async Task VkFirstLogin_ExternalLoginWriteFails_RollsBackUserAndAllowsRetry()
+    {
+        using var scope = _host.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        await db.Database.ExecuteSqlRawAsync("""
+            CREATE TEMP TRIGGER reject_link BEFORE INSERT ON ExternalLogins
+            BEGIN SELECT RAISE(ABORT, 'simulated link write failure'); END;
+            """);
+
+        await Assert.ThrowsAsync<DbUpdateException>(() => FirstVkSignInAsync());
+        Assert.False(await db.Users.AnyAsync());
+        Assert.False(await db.ExternalLogins.AnyAsync());
+        Assert.False(await db.RefreshTokens.AnyAsync());
+
+        await db.Database.ExecuteSqlRawAsync("DROP TRIGGER reject_link");
+        using var retry = await FirstVkSignInAsync();
+        Assert.Equal(HttpStatusCode.Redirect, retry.StatusCode);
+        Assert.Equal("/auth/callback", retry.Headers.Location!.AbsolutePath);
+        var linked = await db.ExternalLogins.Include(x => x.User).SingleAsync();
+        Assert.Equal("vk", linked.Provider);
+        Assert.Equal("99123", linked.ExternalId);
+        Assert.Equal("vk-user@example.test", linked.User.Email);
+        Assert.Equal(linked.UserId, (await db.RefreshTokens.SingleAsync()).UserId);
+    }
+
+    private async Task<HttpResponseMessage> FirstVkSignInAsync()
+    {
+        using var start = await _client.GetAsync("/api/auth/vk");
+        var cookies = start.Headers.GetValues("Set-Cookie").Select(value => SetCookieHeaderValue.Parse(value))
+            .Where(cookie => cookie.Name.Value is "vk_oauth_state" or "vk_oauth_verifier").ToArray();
+        var state = Assert.Single(cookies, cookie => cookie.Name.Value == "vk_oauth_state").Value.Value;
+        using var request = new HttpRequestMessage(HttpMethod.Get,
+            $"/api/auth/vk/callback?code=local-test-code&device_id=local-test-device&state={state}");
+        request.Headers.Add("Cookie", string.Join("; ", cookies.Select(cookie => $"{cookie.Name}={cookie.Value}")));
+        return await _client.SendAsync(request);
+    }
+
+    private sealed class VkTestHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            var response = request.RequestUri!.AbsolutePath switch
+            {
+                "/oauth2/auth" => JsonContent.Create(new { access_token = "local-test-only", user_id = 99123 }),
+                "/oauth2/user_info" => JsonContent.Create(new { user = new { email = "vk-user@example.test" } }),
+                _ => throw new InvalidOperationException("Unexpected test provider request")
+            };
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = response });
+        }
     }
 
     [Fact]
