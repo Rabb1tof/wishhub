@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AuthResponse } from '@/types/auth'
 
 const AUTH_KEY = 'wishhub-auth'
+const loginKey = (id: string) => `${AUTH_KEY}:login:${id}`
 const tokenKey = (id: string) => `${AUTH_KEY}:tokens:${id}`
 const auth = (id = 'A'): AuthResponse => ({
   user: { id, username: id, displayName: id }, accessToken: `access-${id}`, refreshToken: `refresh-${id}`, expiresAt: '2099-01-01',
@@ -159,7 +160,9 @@ describe('cross-tab auth storage', () => {
     useAuthStore.getState().clearAuth()
     expect(localStorage.getItem(tokenKey(sessionId!))).toBeNull()
     expect(localStorage.getItem(tokenKey('unrelated-B'))).not.toBeNull()
-    expect(JSON.parse(localStorage.getItem(AUTH_KEY)!).state).toEqual({ user: null, accessToken: null, refreshToken: null, sessionId: null })
+    expect(localStorage.getItem(loginKey(sessionId!))).toBe('expired')
+    expect(localStorage.getItem(AUTH_KEY)).not.toContain('access-A')
+    expect(localStorage.getItem(AUTH_KEY)).not.toContain('refresh-A')
   })
 
   it('ignores unrelated keys and sessionStorage events', () => {
@@ -209,9 +212,11 @@ describe('cross-tab auth storage', () => {
     const { sessionId, sessionVersion } = useAuthStore.getState()
     expect(useAuthStore.getState().expireAuth(sessionVersion)).toBe(true)
     expect(localStorage.getItem(AUTH_KEY)).toBe(base)
-    expect(JSON.parse(localStorage.getItem(tokenKey(sessionId!))!)).toEqual({ sessionId, userId: 'A', expired: true })
+    expect(localStorage.getItem(loginKey(sessionId!))).toBe('expired')
+    expect(localStorage.getItem(tokenKey(sessionId!))).toBeNull()
     expect(useAuthStore.getState()).toMatchObject({ user: null, accessToken: null, refreshToken: null, sessionVersion: sessionVersion + 1 })
     useAuthStore.getState().setAuth(auth('B'))
+    expect(localStorage.getItem(loginKey(sessionId!))).toBeNull()
     expect(localStorage.getItem(tokenKey(sessionId!))).toBeNull()
     expect(useAuthStore.getState().user?.id).toBe('B')
   })
@@ -232,7 +237,7 @@ describe('cross-tab auth storage', () => {
     const setItem = Storage.prototype.setItem
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key, value) {
       setItem.call(this, key, value)
-      if (key === tokenKey(sessionId!)) setItem.call(this, AUTH_KEY, JSON.stringify(envelope('B', 'session-B')))
+      if (key === loginKey(sessionId!)) setItem.call(this, AUTH_KEY, JSON.stringify(envelope('B', 'session-B')))
     })
     expect(useAuthStore.getState().expireAuth(sessionVersion)).toBe(false)
     expect(JSON.parse(localStorage.getItem(AUTH_KEY)!).state.sessionId).toBe('session-B')
@@ -315,6 +320,60 @@ describe('cross-tab auth storage', () => {
     expect(localStorage.getItem(AUTH_KEY)).toBe(base)
     expect(localStorage.getItem(tokenKey('peer-login'))).toBe(peerTokens)
     expect(writes).not.toHaveBeenCalled()
+  })
+
+  it('drops a v1 login on reload even if logout could only remove storage keys', async () => {
+    useAuthStore.getState().setAuth(auth())
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new DOMException('Full', 'QuotaExceededError') })
+
+    expect(useAuthStore.getState().clearAuth()).toBe(true)
+    vi.resetModules()
+    expect((await import('./auth')).useAuthStore.getState()).toMatchObject({ user: null, accessToken: null, refreshToken: null })
+  })
+
+  it('propagates a session logout marker before token cleanup reaches a peer', () => {
+    useAuthStore.getState().setAuth(auth())
+    const { sessionId, sessionVersion } = useAuthStore.getState()
+    localStorage.setItem(tokenKey(sessionId!), JSON.stringify(tokens('A', sessionId!)))
+    localStorage.setItem(loginKey(sessionId!), 'expired')
+    storageEvent(loginKey(sessionId!))
+    expect(useAuthStore.getState()).toMatchObject({ user: null, accessToken: null, sessionVersion: sessionVersion + 1 })
+  })
+
+  it('keeps a peer login written between logout validation and persistence', () => {
+    useAuthStore.getState().setAuth(auth('A'))
+    const { sessionVersion } = useAuthStore.getState()
+    const peer = JSON.stringify(envelope('B', 'peer-session'))
+    const write = Storage.prototype.setItem
+    let interleaved = false
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key, value) {
+      if (!interleaved) {
+        interleaved = true
+        write.call(this, AUTH_KEY, peer)
+      }
+      write.call(this, key, value)
+    })
+
+    expect(useAuthStore.getState().clearAuth(sessionVersion)).toBe(false)
+    expect(interleaved).toBe(true)
+    expect(localStorage.getItem(AUTH_KEY)).toBe(peer)
+    expect(useAuthStore.getState()).toMatchObject({ user: { id: 'B' }, refreshToken: 'refresh-B' })
+  })
+
+  it.each(['new', 'legacy'])('keeps a signed-out %s login closed after a late peer rotation and reload', async (mode) => {
+    if (mode === 'legacy') {
+      localStorage.setItem(AUTH_KEY, JSON.stringify(envelope('A', 'old-A')))
+      syncAuthFromStorage()
+    } else {
+      useAuthStore.getState().setAuth(auth('A'))
+    }
+    const { sessionId, sessionVersion } = useAuthStore.getState()
+    expect(useAuthStore.getState().clearAuth(sessionVersion)).toBe(true)
+    localStorage.setItem(tokenKey(sessionId!), JSON.stringify(tokens('A', sessionId!, 'late')))
+
+    vi.resetModules()
+    const reloaded = (await import('./auth')).useAuthStore.getState()
+    expect(reloaded).toMatchObject({ user: null, accessToken: null, refreshToken: null })
   })
 
   it('rejects an explicitly stale logout version without changing the current session', () => {

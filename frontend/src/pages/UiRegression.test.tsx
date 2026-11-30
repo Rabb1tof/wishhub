@@ -86,6 +86,57 @@ it('preserves dirty settings and selected privacy after an avatar refetch', asyn
   expect(JSON.parse(sent.data)).toEqual({ displayName: 'Unsaved name', bio: 'Unsaved bio', wishlistPrivacy: 'private' })
 })
 
+it('submits only changed settings and keeps peer privacy after a profile refetch', async () => {
+  const normal = adapter.getMockImplementation()!
+  profile.wishlistPrivacy = 'public'
+  adapter.mockImplementation(async (config) => {
+    if (config.url === '/users/me' && config.method === 'put') {
+      Object.assign(profile, JSON.parse(config.data))
+      return response(config, { ...profile })
+    }
+    return normal(config)
+  })
+  mount('/settings')
+  const bio = await screen.findByLabelText('О себе') as HTMLTextAreaElement
+  const privacy = screen.getByLabelText('Приватность вишлиста') as HTMLSelectElement
+  fireEvent.change(bio, { target: { value: 'Revised bio' } })
+  profile.wishlistPrivacy = 'private'
+  await act(() => client.invalidateQueries({ queryKey: ['profile', 'me'] }))
+  await waitFor(() => expect(privacy.value).toBe('private'))
+  expect(bio.value).toBe('Revised bio')
+
+  fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }))
+  await screen.findByText('Профиль обновлён')
+  const sent = adapter.mock.calls.find(([config]) => config.method === 'put')![0]
+  expect(JSON.parse(sent.data)).toEqual({ bio: 'Revised bio' })
+  expect(profile.wishlistPrivacy).toBe('private')
+})
+
+it('retains edits made while a profile save is in flight', async () => {
+  const normal = adapter.getMockImplementation()!
+  let finish!: () => void
+  const pending = new Promise<void>(resolve => { finish = resolve })
+  adapter.mockImplementation(async (config) => {
+    if (config.url === '/users/me' && config.method === 'put') {
+      await pending
+      Object.assign(profile, JSON.parse(config.data))
+      return response(config, { ...profile })
+    }
+    return normal(config)
+  })
+  mount('/settings')
+  const bio = await screen.findByLabelText('О себе') as HTMLTextAreaElement
+  fireEvent.change(bio, { target: { value: 'First edit' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }))
+  await waitFor(() => expect(adapter.mock.calls.some(([config]) => config.method === 'put')).toBe(true))
+  fireEvent.change(bio, { target: { value: 'Saved bio' } })
+  await act(async () => { finish(); await pending })
+  await screen.findByText('Профиль обновлён')
+  expect(bio.value).toBe('Saved bio')
+  fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }))
+  await waitFor(() => expect(profile.bio).toBe('Saved bio'))
+})
+
 it.each([
   { label: 'profile', status: 503, endpoint: '/users/me', message: 'Не удалось сохранить профиль. Попробуйте ещё раз.' },
   { label: 'password', status: 400, endpoint: '/users/me/password', message: 'Не удалось изменить пароль. Проверьте текущий пароль и повторите попытку.' },

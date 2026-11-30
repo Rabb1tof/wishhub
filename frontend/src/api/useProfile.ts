@@ -15,7 +15,7 @@ interface UserProfileDto {
   wishlistItemCount: number
 }
 
-interface UpdateProfileRequest {
+export interface UpdateProfileRequest {
   displayName?: string
   bio?: string
   wishlistPrivacy?: 'public' | 'friendsOnly' | 'private'
@@ -60,9 +60,7 @@ export function useUpdateProfile() {
       const res = await api.put<UserProfileDto>('/users/me', data)
       return res.data
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: [PROFILE_KEY, ME_KEY] })
-    },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: [PROFILE_KEY, ME_KEY] }),
   })
 }
 

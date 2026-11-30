@@ -1,8 +1,13 @@
-import { useState, useEffect, useRef, type FormEvent } from 'react'
+import { useState, type FormEvent } from 'react'
 import { Layout } from '@/components/Layout'
 import { useMyProfile, useUpdateProfile, useChangePassword, useUploadAvatar } from '@/api/useProfile'
+import type { UpdateProfileRequest } from '@/api/useProfile'
 import { UserAvatar } from '@/components/UserAvatar'
 import { ConnectedAccountsSection } from '@/components/ConnectedAccountsSection'
+
+const privacyValues: Record<string, NonNullable<UpdateProfileRequest['wishlistPrivacy']>> = {
+  public: 'public', friendsonly: 'friendsOnly', private: 'private',
+}
 
 export function SettingsPage() {
   const { data: profile, isLoading, isError, refetch } = useMyProfile()
@@ -10,34 +15,34 @@ export function SettingsPage() {
   const changePassword = useChangePassword()
   const uploadAvatar = useUploadAvatar()
 
-  const [displayName, setDisplayName] = useState('')
-  const [bio, setBio] = useState('')
-  const [wishlistPrivacy, setWishlistPrivacy] = useState<'public' | 'friendsOnly' | 'private'>('public')
+  const [edits, setEdits] = useState<UpdateProfileRequest>({})
   const [currentPassword, setCurrentPassword] = useState('')
   const [newPassword, setNewPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
 
-  const initializedFor = useRef<string | null>(null)
-
-  // An avatar refetch must not replace this account's unsaved profile fields.
-  useEffect(() => {
-    if (profile && initializedFor.current !== profile.id) {
-      initializedFor.current = profile.id
-      setDisplayName(profile.displayName)
-      setBio(profile.bio || '')
-      // Accept the existing backend casing and fail closed for unknown values.
-      const privacyMap: Record<string, 'public' | 'friendsOnly' | 'private'> = {
-        'public': 'public',
-        'friendsonly': 'friendsOnly',
-        'private': 'private'
-      }
-      setWishlistPrivacy(privacyMap[profile.wishlistPrivacy.toLowerCase()] ?? 'private')
-    }
-  }, [profile])
+  const privacy = privacyValues[profile?.wishlistPrivacy.toLowerCase() ?? ''] ?? 'private'
+  const changeField = <K extends keyof UpdateProfileRequest>(key: K, value: UpdateProfileRequest[K], saved: UpdateProfileRequest[K]) => {
+    setEdits(current => {
+      const next = { ...current }
+      const savingThisField = updateProfile.isPending && updateProfile.variables?.[key] !== undefined
+      if (value === saved && !savingThisField) delete next[key]
+      else next[key] = value
+      return next
+    })
+  }
 
   const handleProfileSubmit = (e: FormEvent) => {
     e.preventDefault()
-    updateProfile.mutate({ displayName, bio, wishlistPrivacy })
+    if (updateProfile.isPending || !Object.keys(edits).length) return
+    updateProfile.mutate(edits, {
+      onSuccess: (_, submitted) => setEdits(current => {
+        const next = { ...current }
+        for (const field of Object.keys(submitted) as (keyof UpdateProfileRequest)[]) {
+          if (next[field] === submitted[field]) delete next[field]
+        }
+        return next
+      }),
+    })
   }
 
   const handlePasswordSubmit = (e: FormEvent) => {
@@ -104,8 +109,8 @@ export function SettingsPage() {
                 id="settings-name"
                 maxLength={100}
                 type="text"
-                value={displayName}
-                onChange={(e) => setDisplayName(e.target.value)}
+                value={edits.displayName ?? profile.displayName}
+                onChange={(e) => changeField('displayName', e.target.value, profile.displayName)}
                 className="mt-1 block w-full px-3 py-2 border rounded-md"
               />
             </div>
@@ -115,8 +120,8 @@ export function SettingsPage() {
               <textarea
                 id="settings-bio"
                 maxLength={500}
-                value={bio}
-                onChange={(e) => setBio(e.target.value)}
+                value={edits.bio ?? profile.bio ?? ''}
+                onChange={(e) => changeField('bio', e.target.value, profile.bio ?? '')}
                 rows={3}
                 className="mt-1 block w-full px-3 py-2 border rounded-md"
               />
@@ -126,8 +131,8 @@ export function SettingsPage() {
               <label htmlFor="settings-privacy" className="block text-sm font-medium text-gray-700">Приватность вишлиста</label>
               <select
                 id="settings-privacy"
-                value={wishlistPrivacy}
-                onChange={(e) => setWishlistPrivacy(e.target.value as 'public' | 'friendsOnly' | 'private')}
+                value={edits.wishlistPrivacy ?? privacy}
+                onChange={(e) => changeField('wishlistPrivacy', e.target.value as typeof privacy, privacy)}
                 className="mt-1 block w-full px-3 py-2 border rounded-md"
               >
                 <option value="public">Публичный</option>
@@ -138,7 +143,7 @@ export function SettingsPage() {
 
             <button
               type="submit"
-              disabled={updateProfile.isPending}
+              disabled={updateProfile.isPending || !Object.keys(edits).length}
               className="px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 disabled:opacity-50"
             >
               {updateProfile.isPending ? 'Сохранение...' : 'Сохранить'}

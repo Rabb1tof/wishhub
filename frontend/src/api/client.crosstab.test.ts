@@ -6,10 +6,6 @@ import type { AuthResponse } from '@/types/auth'
 type AuthStore = typeof import('@/store/auth').useAuthStore
 type Api = typeof import('./client').default
 interface Tab { name: string; store: AuthStore; api: Api; axios: AxiosStatic }
-interface SavedAuth {
-  state: { user: AuthResponse['user'] | null; accessToken: string | null; refreshToken: string | null }
-}
-
 const session = (id = 'A', accessToken = `access-${id}`, refreshToken = `refresh-${id}`): AuthResponse => ({
   user: { id, username: id, displayName: id }, accessToken, refreshToken, expiresAt: '2099-01-01T00:00:00Z',
 })
@@ -18,11 +14,6 @@ const response = (config: InternalAxiosRequestConfig, data: unknown, status = 20
   config, data, status, statusText: String(status), headers: {},
 })
 const denied = (config: InternalAxiosRequestConfig) => new AxiosError('Unauthorized', 'ERR_BAD_REQUEST', config, undefined, response(config, {}, 401))
-const saved = () => {
-  const value = localStorage.getItem('wishhub-auth')
-  return value ? (JSON.parse(value) as SavedAuth).state : { user: null, accessToken: null, refreshToken: null }
-}
-
 let releases: (() => void)[]
 let requests: Promise<unknown>[]
 let storageListeners: { listener: EventListenerOrEventListenerObject; options?: boolean | AddEventListenerOptions }[]
@@ -151,7 +142,7 @@ describe('cross-tab session HTTP boundaries', () => {
       expect(first.store.getState()).toMatchObject({ accessToken: rotated.accessToken, refreshToken: rotated.refreshToken })
       expect(second.store.getState()).toMatchObject({ accessToken: rotated.accessToken, refreshToken: rotated.refreshToken })
       // Rotation updates the session's token record, never the authoritative login identity.
-      expect(saved().user).toEqual(session().user)
+      expect((await loadTab('reload')).store.getState().user).toEqual(session().user)
     } finally { delayed.release() }
   })
 
@@ -176,7 +167,7 @@ describe('cross-tab session HTTP boundaries', () => {
       if (settled.status === 'rejected') expect(isCancel(settled.reason)).toBe(true)
       expect(refreshAdapter).not.toHaveBeenCalled()
       expect(protectedCalls).toEqual([{ tab: 'first', token: 'Bearer access-A' }])
-      expect(saved()).toMatchObject({ user: next?.user ?? null, accessToken: next?.accessToken ?? null, refreshToken: next?.refreshToken ?? null })
+      expect((await loadTab('reload')).store.getState()).toMatchObject({ user: next?.user ?? null, accessToken: next?.accessToken ?? null, refreshToken: next?.refreshToken ?? null })
       expect(first.store.getState().user?.id ?? null).toBe(next?.user.id ?? null)
     } finally { held.release() }
   })
@@ -194,7 +185,7 @@ describe('cross-tab session HTTP boundaries', () => {
       const settled = await result
       expect(settled.status).toBe('rejected')
       if (settled.status === 'rejected') expect(isCancel(settled.reason)).toBe(true)
-      expect(saved()).toMatchObject({ user: null, accessToken: null, refreshToken: null })
+      expect((await loadTab('reload')).store.getState()).toMatchObject({ user: null, accessToken: null, refreshToken: null })
       expect(first.store.getState().user).toBeNull()
       expect(protectedCalls).toEqual([{ tab: 'first', token: 'Bearer access-A' }])
       expect(refreshAdapter).toHaveBeenCalledTimes(1)
@@ -214,7 +205,7 @@ describe('cross-tab session HTTP boundaries', () => {
       const settled = await result
       expect(settled.status).toBe('rejected')
       if (settled.status === 'rejected') expect(isCancel(settled.reason)).toBe(true)
-      expect(saved()).toMatchObject({ user: session('B').user, accessToken: 'access-B', refreshToken: 'refresh-B' })
+      expect((await loadTab('reload')).store.getState()).toMatchObject({ user: session('B').user, accessToken: 'access-B', refreshToken: 'refresh-B' })
       expect(first.store.getState().user?.id).toBe('B')
       expect(protectedCalls).toEqual([{ tab: 'first', token: 'Bearer access-A' }])
     } finally { delayed.release() }

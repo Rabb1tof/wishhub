@@ -17,6 +17,7 @@ interface AuthState extends StoredAuth {
 }
 
 const AUTH_KEY = 'wishhub-auth'
+const loginKey = (sessionId: string) => `${AUTH_KEY}:login:${sessionId}`
 let locallyExpiredSessionId: string | null = null
 const tokenKey = (sessionId: string) => `${AUTH_KEY}:tokens:${sessionId}`
 const anonymous: StoredAuth = { user: null, accessToken: null, refreshToken: null, sessionId: null }
@@ -29,11 +30,13 @@ function parseAuth(raw: string | null): StoredAuth {
     const envelope: unknown = JSON.parse(raw)
     const state = record(envelope) && record(envelope.state) ? envelope.state : null
     if (!state || !record(state.user) || !nonblank(state.sessionId)
-      || !nonblank(state.accessToken) || !nonblank(state.refreshToken)
       || !nonblank(state.user.id) || typeof state.user.username !== 'string' || typeof state.user.displayName !== 'string'
       || (state.user.avatarUrl != null && typeof state.user.avatarUrl !== 'string')) return anonymous
+    const accessToken = nonblank(state.accessToken) ? state.accessToken : null
+    const refreshToken = nonblank(state.refreshToken) ? state.refreshToken : null
+    if ((!accessToken || !refreshToken) && !(record(envelope) && envelope.version === 1)) return anonymous
     return {
-      sessionId: state.sessionId, accessToken: state.accessToken, refreshToken: state.refreshToken,
+      sessionId: state.sessionId, accessToken, refreshToken,
       user: { id: state.user.id, username: state.user.username, displayName: state.user.displayName,
         avatarUrl: typeof state.user.avatarUrl === 'string' ? state.user.avatarUrl : undefined },
     }
@@ -53,8 +56,13 @@ function readStoredAuth(): StoredAuth | undefined {
     if (!base) return undefined
     if (!base.sessionId || !base.user) return base
     if (base.sessionId === locallyExpiredSessionId) return anonymous
+    // The login record is created only by sign-in. A delayed token rotation cannot recreate it.
+    const login = localStorage.getItem(loginKey(base.sessionId))
+    if (login === 'expired') return anonymous
+    const initial = login ? parseAuth(login) : base // v0 kept its initial pair in the base key.
+    if (!initial.accessToken || !initial.refreshToken || initial.sessionId !== base.sessionId || initial.user?.id !== base.user.id) return anonymous
     const raw = localStorage.getItem(tokenKey(base.sessionId))
-    if (!raw) return base
+    if (!raw) return initial
     try {
       const tokens: unknown = JSON.parse(raw)
       if (record(tokens) && tokens.sessionId === base.sessionId && tokens.userId === base.user.id) {
@@ -64,7 +72,7 @@ function readStoredAuth(): StoredAuth | undefined {
         }
       }
     } catch { /* An invalid token record cannot replace the current login. */ }
-    return base
+    return initial
   } catch {
     return undefined
   }
@@ -75,13 +83,9 @@ function removeTokens(sessionId: string | null): void {
   try { localStorage.removeItem(tokenKey(sessionId)) } catch { /* Storage may be unavailable. */ }
 }
 
-function writeLogin(auth: StoredAuth): boolean {
-  try {
-    localStorage.setItem(AUTH_KEY, JSON.stringify({ state: auth, version: 0 }))
-    return true
-  } catch {
-    return false
-  }
+function removeLogin(sessionId: string | null): void {
+  if (!sessionId) return
+  try { localStorage.removeItem(loginKey(sessionId)) } catch { /* Storage may be unavailable. */ }
 }
 
 export const mapAuthResponseFromApi = (raw: AuthResponseRaw | AuthResponse): AuthResponse => {
@@ -102,22 +106,18 @@ export const useAuthStore = create<AuthState>()((set, get) => ({
     const sessionId = Array.from(crypto.getRandomValues(new Uint8Array(16)), value => value.toString(16).padStart(2, '0')).join('')
     const next = { user, accessToken, refreshToken, sessionId }
     const previousId = readBase()?.sessionId ?? previous.sessionId
-    if (!writeLogin(next)) throw new Error('Не удалось сохранить сессию: хранилище браузера недоступно или заполнено.')
+    try {
+      localStorage.setItem(loginKey(sessionId), JSON.stringify({ state: next, version: 0 }))
+      localStorage.setItem(AUTH_KEY, JSON.stringify({ state: { sessionId, user }, version: 1 }))
+    } catch {
+      removeLogin(sessionId)
+      throw new Error('Не удалось сохранить сессию: хранилище браузера недоступно или заполнено.')
+    }
     set({ ...next, sessionVersion: previous.sessionVersion + 1 })
+    removeLogin(previousId)
     removeTokens(previousId)
   },
-  clearAuth: (expectedVersion) => {
-    const origin = get()
-    syncAuthFromStorage()
-    const current = get()
-    if (current.sessionVersion !== origin.sessionVersion || current.sessionId !== origin.sessionId
-      || (expectedVersion !== undefined && origin.sessionVersion !== expectedVersion)) return false
-    const saved = writeLogin(anonymous)
-    if (!saved) locallyExpiredSessionId = origin.sessionId
-    set({ ...anonymous, sessionVersion: origin.sessionVersion + 1 })
-    if (saved) removeTokens(origin.sessionId)
-    return true
-  },
+  clearAuth: (expectedVersion = get().sessionVersion) => get().expireAuth(expectedVersion),
   refreshAuth: ({ user, accessToken, refreshToken }, expectedVersion) => {
     if (!syncAuthFromStorage()) return false
     const current = get()
@@ -144,16 +144,22 @@ export const useAuthStore = create<AuthState>()((set, get) => ({
       set({ ...anonymous, sessionVersion: current.sessionVersion + 1 })
       return true
     }
-    if (!syncAuthFromStorage()) return clearLocal()
+    syncAuthFromStorage()
     const current = get()
     if (current.sessionVersion !== expectedVersion || !current.user || !current.sessionId) return false
     try {
-      localStorage.setItem(tokenKey(current.sessionId), JSON.stringify({ sessionId: current.sessionId, userId: current.user.id, expired: true }))
+      localStorage.setItem(loginKey(current.sessionId), 'expired')
     } catch {
-      return clearLocal()
+      // Deleting a v1 login is enough to invalidate it. A v0 pointer still holds its own token pair.
+      const pointer = readBase()
+      if (!pointer || (pointer.sessionId === current.sessionId && pointer.accessToken)) return clearLocal()
+      try { localStorage.removeItem(loginKey(current.sessionId)) } catch { return clearLocal() }
     }
+    locallyExpiredSessionId = current.sessionId
+    removeTokens(current.sessionId)
     if (!syncAuthFromStorage()) return clearLocal()
-    if (readBase()?.sessionId !== current.sessionId) removeTokens(current.sessionId)
+    const pointer = readBase()
+    if (pointer && pointer.sessionId !== current.sessionId) removeLogin(current.sessionId)
     return get().user === null
   },
 }))
@@ -176,7 +182,7 @@ if (typeof window !== 'undefined') {
   const onStorage = (event: StorageEvent) => {
     try { if (event.storageArea !== window.localStorage) return } catch { return }
     const sessionId = useAuthStore.getState().sessionId
-    if (event.key === null || event.key === AUTH_KEY || (sessionId && event.key === tokenKey(sessionId))) syncAuthFromStorage()
+    if (event.key === null || event.key === AUTH_KEY || (sessionId && (event.key === tokenKey(sessionId) || event.key === loginKey(sessionId)))) syncAuthFromStorage()
   }
   window.addEventListener('storage', onStorage)
   if (import.meta.hot) import.meta.hot.dispose(() => window.removeEventListener('storage', onStorage))

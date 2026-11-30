@@ -156,7 +156,8 @@ describe('session changes and mutations',()=>{
     expect(useAuthStore.getState()).toMatchObject({user:null,accessToken:null,refreshToken:null,sessionVersion:sessionVersion+1})
     expect(adapter.mock.calls.map(([config])=>config.url)).toEqual(['/auth/logout','/api/auth/refresh'])
     expect(localStorage.getItem('wishhub-auth')).toBe(base)
-    expect(JSON.parse(localStorage.getItem(`wishhub-auth:tokens:${sessionId}`)!)).toMatchObject({sessionId,userId:'A',expired:true})
+    expect(localStorage.getItem(`wishhub-auth:login:${sessionId}`)).toBe('expired')
+    expect(localStorage.getItem(`wishhub-auth:tokens:${sessionId}`)).toBeNull()
     expect(stopConnection).not.toHaveBeenCalled()
   })
 
