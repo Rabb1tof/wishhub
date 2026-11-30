@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import type { InfiniteData, QueryClient } from '@tanstack/react-query'
+import type { InfiniteData, Query, QueryClient } from '@tanstack/react-query'
 import { CanceledError } from 'axios'
 import api from './client'
 import { useAuthStore } from '@/store/auth'
@@ -8,6 +8,13 @@ import type { Message, Dialog } from '@/types/messages'
 const DIALOGS_KEY = ['dialogs'] as const
 const UNREAD_KEY = ['messages', 'unread'] as const
 const historyKey = (userId: string) => ['messages', userId] as const
+
+interface DialogRefresh {
+  sessionVersion: number
+  queued: boolean
+  done: Promise<void>
+}
+const dialogRefreshes = new WeakMap<Query, DialogRefresh>()
 
 interface HistoryPage {
   messages: Message[]
@@ -25,20 +32,45 @@ export function useDialogs() {
   return useQuery({
     queryKey: DIALOGS_KEY,
     queryFn: async ({ signal }) => {
-      const res = await api.get<Dialog[]>('/messages/dialogs', { signal })
+      // Queued message events wait for this request to settle.
+      const res = await api.get<Dialog[]>('/messages/dialogs', { signal, timeout: 15_000 })
       return res.data
     },
   })
 }
 
-export async function refreshDialogs(client: QueryClient, sessionVersion: number) {
+export function refreshDialogs(client: QueryClient, sessionVersion: number): Promise<void> {
+  if (useAuthStore.getState().sessionVersion !== sessionVersion) return Promise.resolve()
   const query = client.getQueryCache().find({ queryKey: DIALOGS_KEY })
-  const hasCachedDialogs = query?.state.data !== undefined
-  // TanStack Query shares an initial fetch. Events during it need one follow-up request.
-  if (query && !hasCachedDialogs && query.state.fetchStatus !== 'idle') await query.promise?.catch(() => undefined)
-  if (useAuthStore.getState().sessionVersion === sessionVersion) {
-    await client.invalidateQueries({ queryKey: DIALOGS_KEY }, { cancelRefetch: hasCachedDialogs })
+  const invalidate = (cancelRefetch: boolean) => client.invalidateQueries({ queryKey: DIALOGS_KEY }, { cancelRefetch })
+  if (!query) return invalidate(false)
+
+  const active = dialogRefreshes.get(query)
+  if (active?.sessionVersion === sessionVersion) {
+    active.queued = true
+    return active.done
   }
+
+  const refresh: DialogRefresh = {
+    sessionVersion,
+    queued: false,
+    done: Promise.resolve().then(async () => {
+      try {
+        // An initial fetch cannot be replaced. All events before it settles share one follow-up.
+        if (query.state.data === undefined && query.state.fetchStatus !== 'idle') await query.promise?.catch(() => undefined)
+        do {
+          if (useAuthStore.getState().sessionVersion !== sessionVersion ||
+            client.getQueryCache().find({ queryKey: DIALOGS_KEY }) !== query) return
+          refresh.queued = false
+          await invalidate(query.state.data !== undefined)
+        } while (refresh.queued)
+      } finally {
+        if (dialogRefreshes.get(query) === refresh) dialogRefreshes.delete(query)
+      }
+    }),
+  }
+  dialogRefreshes.set(query, refresh)
+  return refresh.done
 }
 
 export function useMessages(userId: string) {

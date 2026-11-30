@@ -199,6 +199,52 @@ describe('SignalR session lifecycle', () => {
     }
   })
 
+  it.each([
+    { outcome: 'succeeds', intermediate: 1 },
+    { outcome: 'fails', intermediate: 0 },
+  ])('coalesces a burst into one trailing dialog fetch when the replacement $outcome', async ({ outcome, intermediate }) => {
+    await login()
+    mount()
+    const hub = transport.connections[0]
+    await act(async () => { hub.finishStart() })
+    const requests: { signal: AbortSignal; finish: () => void; fail: () => void }[] = []
+    let revision = 0
+    const dialogs = new QueryObserver(client, {
+      queryKey: ['dialogs'], initialData: 0,
+      queryFn: ({ signal }) => {
+        const snapshot = revision
+        return new Promise<number>((resolve, reject) => {
+          requests.push({ signal, finish: () => resolve(snapshot), fail: () => reject(new Error('Request timed out')) })
+        })
+      },
+    })
+    const unsubscribe = dialogs.subscribe(() => {})
+    const message = () => {
+      revision++
+      hub.emit('ReceiveMessage', { id: String(revision), senderId: userB.id, receiverId: userA.id })
+    }
+    try {
+      await act(async () => { message() })
+      expect(requests[0].signal.aborted).toBe(true)
+      await act(async () => { for (let i = 0; i < 7; i++) message() })
+      expect(requests).toHaveLength(2)
+      expect(requests[1].signal.aborted).toBe(false)
+
+      await act(async () => {
+        if (outcome === 'succeeds') requests[1].finish()
+        else requests[1].fail()
+      })
+      expect(dialogs.getCurrentResult().data).toBe(intermediate)
+      expect(requests).toHaveLength(3)
+      await act(async () => { requests[2].finish(); requests[0].finish() })
+      expect(dialogs.getCurrentResult().data).toBe(8)
+      expect(requests).toHaveLength(3)
+    } finally {
+      unsubscribe()
+      for (const request of requests) request.finish()
+    }
+  })
+
   it('starts a fresh connection after terminal close when the current session refreshes', async () => {
     await login()
     mount()
