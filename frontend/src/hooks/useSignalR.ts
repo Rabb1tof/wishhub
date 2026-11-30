@@ -6,7 +6,7 @@ import type { QueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
 import type { NavigateFunction } from 'react-router-dom'
 import { useAuthStore } from '@/store/auth'
-import { addLiveMessage, applyReadReceipt, refreshActiveMessages } from '@/api/useMessages'
+import { addLiveMessage, applyReadReceipt, refreshActiveMessages, refreshDialogs } from '@/api/useMessages'
 import { useNotificationStore } from '@/store/notifications'
 import { showBrowserNotification } from '@/utils/notifications'
 import type { Message } from '@/types/messages'
@@ -64,7 +64,7 @@ function ensureConnection(): void {
     if (!isCurrent(session) || !context) return
     const { queryClient } = context
     void addLiveMessage(queryClient, message.senderId, { ...message, isRead: false }, session.sessionVersion)
-    void queryClient.invalidateQueries({ queryKey: ['dialogs'] })
+    void refreshDialogs(queryClient, session.sessionVersion)
     void queryClient.invalidateQueries({ queryKey: ['messages', 'unread'] })
     showBrowserNotification('Новое сообщение', message.content, () => {
       if (isCurrent(session)) void context?.navigate(`/messages?user=${encodeURIComponent(message.senderId)}`)
@@ -74,12 +74,12 @@ function ensureConnection(): void {
     if (!isCurrent(session) || !context) return
     const { queryClient } = context
     void addLiveMessage(queryClient, message.receiverId, message, session.sessionVersion)
-    void queryClient.invalidateQueries({ queryKey: ['dialogs'] })
+    void refreshDialogs(queryClient, session.sessionVersion)
   })
   hub.on('MessageRead', ({ readerId, messageIds }: { readerId: string; messageIds: string[] }) => {
     if (!isCurrent(session) || !context) return
     void applyReadReceipt(context.queryClient, readerId, messageIds, session.sessionVersion)
-    void context.queryClient.invalidateQueries({ queryKey: ['dialogs'] })
+    void refreshDialogs(context.queryClient, session.sessionVersion)
   })
   hub.on('ReceiveNotification', (notification: Notification) => {
     if (!isCurrent(session)) return
@@ -94,7 +94,7 @@ function ensureConnection(): void {
   const recoverMessages = () => {
     if (!isCurrent(session) || !context) return
     refreshActiveMessages(context.queryClient, session.sessionVersion)
-    void context.queryClient.invalidateQueries({ queryKey: ['dialogs'] })
+    void refreshDialogs(context.queryClient, session.sessionVersion)
   }
   hub.onreconnected(recoverMessages)
   hub.onclose(() => {

@@ -64,12 +64,12 @@ function mount() {
 }
 
 function login(user = userA, token = 'access-a') {
-  useAuthStore.getState().setAuth({ user, accessToken: token, refreshToken: `refresh-${user.id}`, expiresAt: '2030-01-01T00:00:00Z' })
+  return useAuthStore.getState().setAuth({ user, accessToken: token, refreshToken: `refresh-${user.id}`, expiresAt: '2030-01-01T00:00:00Z' })
 }
 
 beforeEach(async () => {
   await stopConnection()
-  useAuthStore.getState().clearAuth()
+  await useAuthStore.getState().clearAuth()
   transport.connections.length = 0
   vi.clearAllMocks()
   client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
@@ -77,7 +77,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   cleanup()
-  useAuthStore.getState().clearAuth()
+  await useAuthStore.getState().clearAuth()
   await act(async () => {
     for (const connection of transport.connections) connection.finishStart()
   })
@@ -88,7 +88,7 @@ afterEach(async () => {
 
 describe('SignalR session lifecycle', () => {
   it('starts one connection across strict effect remounts and reads the refreshed token at reconnect', async () => {
-    login()
+    await login()
     mount()
     expect(transport.connections).toHaveLength(1)
     const connection = transport.connections[0]
@@ -108,7 +108,7 @@ describe('SignalR session lifecycle', () => {
   })
 
   it('recovers a message received between the initial history load and the first connection', async () => {
-    login()
+    await login()
     mount()
     const messages = ['first']
     const history = new QueryObserver(client, {
@@ -127,8 +127,50 @@ describe('SignalR session lifecycle', () => {
     }
   })
 
+  it.each(['first connection', 'incoming message'] as const)('recovers a new dialog during the initial fetch on %s', async (event) => {
+    await login()
+    mount()
+    const hub = transport.connections[0]
+    if (event === 'incoming message') await act(async () => { hub.finishStart() })
+    let finishFirst!: (dialogs: string[]) => void
+    const firstFetch = new Promise<string[]>(resolve => { finishFirst = resolve })
+    const getDialogs = vi.fn().mockReturnValueOnce(firstFetch).mockResolvedValue([userB.id])
+    const dialogs = new QueryObserver(client, { queryKey: ['dialogs'], queryFn: getDialogs })
+    const unsubscribe = dialogs.subscribe(() => {})
+    try {
+      await act(async () => {
+        if (event === 'first connection') hub.finishStart()
+        else hub.emit('ReceiveMessage', { senderId: userB.id, receiverId: userA.id, content: 'First message' })
+      })
+      expect(getDialogs).toHaveBeenCalledTimes(1)
+      await act(async () => { finishFirst([]) })
+      await waitFor(() => expect(dialogs.getCurrentResult().data).toEqual([userB.id]))
+      expect(getDialogs).toHaveBeenCalledTimes(2)
+    } finally {
+      unsubscribe()
+    }
+  })
+
+  it('drops a pending dialog refresh when its session ends', async () => {
+    await login()
+    mount()
+    let finishFirst!: (dialogs: string[]) => void
+    const getDialogs = vi.fn(() => new Promise<string[]>(resolve => { finishFirst = resolve }))
+    const dialogs = new QueryObserver(client, { queryKey: ['dialogs'], queryFn: getDialogs })
+    const unsubscribe = dialogs.subscribe(() => {})
+    try {
+      await act(async () => { transport.connections[0].finishStart() })
+      await act(async () => { await login(userB) })
+      await act(async () => { finishFirst([]) })
+      expect(dialogs.getCurrentResult().data).toEqual([])
+      expect(getDialogs).toHaveBeenCalledTimes(1)
+    } finally {
+      unsubscribe()
+    }
+  })
+
   it('starts a fresh connection after terminal close when the current session refreshes', async () => {
-    login()
+    await login()
     mount()
     const previous = transport.connections[0]
     await act(async () => { previous.finishStart() })
@@ -152,11 +194,11 @@ describe('SignalR session lifecycle', () => {
   })
 
   it('stops a pending connection on logout even after the last consumer unmounts', async () => {
-    login()
+    await login()
     const mounted = mount()
     const connection = transport.connections[0]
     mounted.unmount()
-    await act(async () => { useAuthStore.getState().clearAuth() })
+    await act(async () => { await useAuthStore.getState().clearAuth() })
     expect(connection.stop).toHaveBeenCalled()
     await act(async () => { connection.finishStart() })
     expect(connection.state).toBe('Disconnected')
@@ -171,10 +213,10 @@ describe('SignalR session lifecycle', () => {
     { label: 'different account', user: userB },
     { label: 'new login for the same account', user: userA },
   ])('replaces a pending connection for $label and ignores its late completion and events', async ({ user }) => {
-    login()
+    await login()
     mount()
     const previous = transport.connections[0]
-    await act(async () => { login(user, 'access-next') })
+    await act(async () => { await login(user, 'access-next') })
     expect(previous.stop).toHaveBeenCalled()
     expect(transport.connections).toHaveLength(2)
     const current = transport.connections[1]
@@ -191,15 +233,15 @@ describe('SignalR session lifecycle', () => {
     expect(invalidation).not.toHaveBeenCalled()
     expect(showBrowserNotification).not.toHaveBeenCalled()
     current.emit('ReceiveMessage', { senderId: 'peer', receiverId: user.id, content: 'Current delivery' })
-    expect(invalidation).toHaveBeenCalledWith({ queryKey: ['dialogs'] })
+    expect(invalidation).toHaveBeenCalledWith({ queryKey: ['dialogs'] }, { cancelRefetch: false })
     expect(showBrowserNotification).toHaveBeenCalledWith('Новое сообщение', 'Current delivery', expect.any(Function))
   })
 
   it('ignores failure of an old start without disconnecting the current session', async () => {
-    login()
+    await login()
     mount()
     const previous = transport.connections[0]
-    await act(async () => { login(userB, 'access-b') })
+    await act(async () => { await login(userB, 'access-b') })
     const current = transport.connections[1]
     expect(current).toBeDefined()
     await act(async () => { current.finishStart(); previous.rejectStart(new Error('Start cancelled')) })
@@ -209,7 +251,7 @@ describe('SignalR session lifecycle', () => {
   })
 
   it('routes a current notification through the router and ignores clicks after logout', async () => {
-    login()
+    await login()
     mount()
     const connection = transport.connections[0]
     await act(async () => { connection.finishStart() })
@@ -219,7 +261,7 @@ describe('SignalR session lifecycle', () => {
     expect(screen.getByTestId('route').textContent).toBe('/messages?user=user-b')
     connection.emit('ReceiveMessage', { senderId: 'other-peer', receiverId: userA.id, content: 'Later' })
     const lateClick = vi.mocked(showBrowserNotification).mock.calls[1][2]!
-    await act(async () => { useAuthStore.getState().clearAuth() })
+    await act(async () => { await useAuthStore.getState().clearAuth() })
     act(() => { lateClick() })
     expect(screen.getByTestId('route').textContent).toBe('/messages?user=user-b')
   })
