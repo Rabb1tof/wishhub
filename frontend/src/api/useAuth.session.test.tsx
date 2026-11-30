@@ -106,6 +106,43 @@ describe('session changes and mutations',()=>{
     await act(async()=>{await result.current.mutateAsync({currentPassword:'old-fixture',newPassword:'new-fixture'})})
     expect(useAuthStore.getState()).toMatchObject({user:null,accessToken:null,refreshToken:null})
   })
+
+  it.each([
+    { action: 'logout', endpoint: '/auth/logout', button: 'Выйти' },
+    { action: 'password change', endpoint: '/users/me/password', button: 'Изменить пароль' },
+  ])('shows the local-only logout warning on the login page after $action', async ({ endpoint, button }) => {
+    const { sessionId } = useAuthStore.getState()
+    localStorage.removeItem(`wishhub-auth:login:${sessionId}`)
+    localStorage.setItem('wishhub-auth', JSON.stringify({ state: { ...auth('A'), sessionId }, version: 0 }))
+    adapter.mockImplementation(async config => {
+      if (config.url === endpoint && config.method === 'post') return { ...response(config, null), status: 204 }
+      if (config.url === '/users/me') return response(config, { ...auth('A').user, wishlistPrivacy: 'private' })
+      if (config.url === '/auth/external-logins') return response(config, { logins: [], hasPassword: true })
+      if (config.url === '/auth/providers') return response(config, { vk: false, telegramBotUsername: null })
+      if (config.url === '/messages/unread/count') return response(config, 0)
+      throw new Error(`Unexpected request: ${config.url}`)
+    })
+    const denied = vi.spyOn(indexedDB, 'open').mockImplementation(() => { throw new DOMException('Denied', 'SecurityError') })
+    const full = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new DOMException('Full', 'QuotaExceededError') })
+    try {
+      render(<MemoryRouter initialEntries={['/settings']}><QueryProvider><App /></QueryProvider></MemoryRouter>)
+      await screen.findByRole('heading', { name: 'Настройки' })
+      if (endpoint === '/users/me/password') {
+        fireEvent.change(screen.getByLabelText('Текущий пароль'), { target: { value: 'old-fixture' } })
+        fireEvent.change(screen.getByLabelText('Новый пароль'), { target: { value: 'new-fixture' } })
+        fireEvent.change(screen.getByLabelText('Подтвердите новый пароль'), { target: { value: 'new-fixture' } })
+      }
+      fireEvent.click(screen.getByRole('button', { name: button }))
+      await screen.findByRole('heading', { name: 'Вход' })
+      expect(screen.getByRole('alert').textContent).toContain('после перезагрузки аккаунт может открыться снова')
+      expect(useAuthStore.getState()).toMatchObject({ user: null, accessToken: null, refreshToken: null })
+      expect(adapter.mock.calls.filter(([config]) => config.method === 'post').map(([config]) => config.url)).toEqual([endpoint])
+    } finally {
+      full.mockRestore()
+      denied.mockRestore()
+    }
+  })
+
   it('keeps current cache and identity when refreshing the same session', () => {
     const {result}=renderHook(()=>useQueryClient(),{wrapper:QueryProvider})
     result.current.setQueryData(['dialogs'], ['current-A'])

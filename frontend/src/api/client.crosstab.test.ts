@@ -57,9 +57,10 @@ async function loadTab(name: string): Promise<Tab> {
   return { name, store, api, axios }
 }
 
-async function twoTabs() {
+async function twoTabs(legacy = false) {
+  if (legacy) localStorage.setItem('wishhub-auth', JSON.stringify({ state: { ...session(), sessionId: 'legacy' }, version: 0 }))
   const first = await loadTab('first')
-  await first.store.getState().setAuth(session())
+  if (!legacy) await first.store.getState().setAuth(session())
   const second = await loadTab('second')
   expect(second.store).not.toBe(first.store)
   expect(second.api).not.toBe(first.api)
@@ -112,6 +113,26 @@ afterEach(async () => {
 })
 
 describe('cross-tab session HTTP boundaries', () => {
+  it('retries with the peer tokens after a concurrent legacy refresh succeeds', async () => {
+    const [first, second] = await twoTabs(true)
+    const firstResponse = gate()
+    refreshAdapter.mockImplementationOnce(async () => {
+      await firstResponse.promise
+      throw new Error('Temporary refresh failure')
+    }).mockImplementationOnce(async config => response(config, rotated))
+    const firstResult = startRequest(first)
+    await vi.waitFor(() => expect(refreshAdapter).toHaveBeenCalledTimes(1))
+    const secondResult = startRequest(second)
+    await vi.waitFor(() => expect(locks.request).toHaveBeenCalledTimes(2))
+    firstResponse.release()
+    expect(await Promise.all([firstResult, secondResult])).toMatchObject([
+      { status: 'fulfilled', value: { data: 'first-private-data' } },
+      { status: 'fulfilled', value: { data: 'second-private-data' } },
+    ])
+    expect(refreshAdapter).toHaveBeenCalledTimes(2)
+    expect((await loadTab('reload')).store.getState().refreshToken).toBe(rotated.refreshToken)
+  })
+
   it('shares one refresh across tabs and retries both with the rotated token', async () => {
     const [first, second] = await twoTabs()
     const delayed = gate()

@@ -115,12 +115,47 @@ describe('cross-tab auth storage', () => {
     expect((await import('./auth')).useAuthStore.getState().user).toBeNull()
   })
 
-  it('reports when legacy logout cannot be persisted in either store', async () => {
+  it('clears the local login and keeps a warning when legacy logout cannot be persisted', async () => {
     localStorage.setItem(AUTH_KEY, JSON.stringify(envelope('A', 'legacy')))
     syncAuthFromStorage()
+    const before = useAuthStore.getState().sessionVersion
     vi.spyOn(indexedDB, 'open').mockImplementation(() => { throw new DOMException('Denied', 'SecurityError') })
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new DOMException('Full', 'QuotaExceededError') })
-    await expect(useAuthStore.getState().clearAuth()).rejects.toThrow('Не удалось сохранить выход')
+    expect(await useAuthStore.getState().clearAuth()).toBe(true)
+    expect(syncAuthFromStorage()).toBe(true)
+    expect(useAuthStore.getState()).toMatchObject({
+      user: null, accessToken: null, refreshToken: null, sessionId: null, sessionVersion: before + 1, logoutNotPersisted: true,
+    })
+    vi.restoreAllMocks()
+    await useAuthStore.getState().setAuth(auth('B'))
+    expect(useAuthStore.getState()).toMatchObject({ user: { id: 'B' }, logoutNotPersisted: false })
+  })
+
+  it.each(['available', 'denied'])('preserves rotated legacy tokens during automatic expiry with IndexedDB %s', async (storage) => {
+    localStorage.setItem(AUTH_KEY, JSON.stringify(envelope('A', 'legacy')))
+    syncAuthFromStorage()
+    const initial = useAuthStore.getState()
+    if (storage === 'denied') vi.spyOn(indexedDB, 'open').mockImplementation(() => { throw new DOMException('Denied', 'SecurityError') })
+    const pending = initial.expireAuth(initial.sessionVersion, initial)
+    const renewed = tokens('A', 'legacy')
+    localStorage.setItem(tokenKey('legacy'), JSON.stringify(renewed))
+    expect(await pending).toBe(false)
+    expect(useAuthStore.getState()).toMatchObject({
+      sessionId: 'legacy', accessToken: renewed.accessToken, refreshToken: renewed.refreshToken, sessionVersion: initial.sessionVersion,
+    })
+    vi.resetModules()
+    expect((await import('./auth')).useAuthStore.getState().refreshToken).toBe(renewed.refreshToken)
+  })
+
+  it('completes an explicit legacy logout even if another tab rotates its tokens', async () => {
+    localStorage.setItem(AUTH_KEY, JSON.stringify(envelope('A', 'legacy')))
+    syncAuthFromStorage()
+    const pending = useAuthStore.getState().clearAuth()
+    localStorage.setItem(tokenKey('legacy'), JSON.stringify(tokens('A', 'legacy')))
+    expect(await pending).toBe(true)
+    expect(localStorage.getItem(AUTH_KEY)).toBeNull()
+    expect(localStorage.getItem(tokenKey('legacy'))).toBeNull()
+    expect(useAuthStore.getState()).toMatchObject({ user: null, logoutNotPersisted: false })
   })
 
   it('persists a fresh session marker on every explicit login including the same account', async () => {

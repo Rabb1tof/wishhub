@@ -11,6 +11,7 @@ interface SessionRequest extends InternalAxiosRequestConfig {
 const signInEndpoints = ['/auth/login', '/auth/register', '/auth/telegram'] as const
 export type SignInEndpoint = typeof signInEndpoints[number]
 const sessionEndpoints = new Set([...signInEndpoints, '/auth/refresh', '/auth/complete'])
+const refreshLock = 'wishhub-auth-refresh'
 
 export class SignInSupersededError extends CanceledError<never> {
   constructor() {
@@ -56,10 +57,12 @@ api.interceptors.request.use((config: SessionRequest) => {
 
 async function refreshSession(version: number, accessToken: string | null, refreshToken: string) {
   const signal = sessionController.signal
+  let lockGranted = false
   try {
     // Without an origin-wide lock there is no safe fallback for rotating tokens.
     if (!navigator.locks?.request) throw new Error('Повторите вход, чтобы продолжить работу.')
-    await navigator.locks.request('wishhub-auth-refresh', { signal }, async () => {
+    await navigator.locks.request(refreshLock, { signal }, async () => {
+      lockGranted = true
       if (!syncAuthFromStorage()) throw new Error('Хранилище сессии недоступно. Повторите вход.')
       const current = useAuthStore.getState()
       if (current.sessionVersion !== version || signal.aborted) throw new CanceledError('Session changed')
@@ -78,8 +81,20 @@ async function refreshSession(version: number, accessToken: string | null, refre
     const current = useAuthStore.getState()
     if (current.sessionVersion !== version || signal.aborted) throw new CanceledError('Session changed')
     if (current.accessToken !== accessToken || current.refreshToken !== refreshToken) return
-    // Expire only the failed login, never overwrite another tab's login pointer.
-    await current.expireAuth(version)
+    const expire = () => current.expireAuth(version, { accessToken, refreshToken })
+    // A queued peer refresh can finish first. Serialize the final comparison and expiry with rotation.
+    const expired = lockGranted
+      ? await navigator.locks.request(refreshLock, { signal }, expire).catch((reason: unknown) => {
+        if (signal.aborted) throw new CanceledError('Session changed')
+        if (reason instanceof DOMException && reason.name === 'SecurityError') return expire()
+        throw reason
+      })
+      : await expire()
+    if (!expired) {
+      const latest = useAuthStore.getState()
+      if (latest.sessionVersion !== version || signal.aborted) throw new CanceledError('Session changed')
+      if (latest.accessToken !== accessToken || latest.refreshToken !== refreshToken) return
+    }
     throw error
   } finally {
     if (refreshing?.version === version) refreshing = null
