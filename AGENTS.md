@@ -25,7 +25,7 @@ Read it fully before touching any file. Re-read the relevant sections before eac
 3. [The Plan — Your Source of Truth](#the-plan--your-source-of-truth)
 4. [Getting Started Locally](#getting-started-locally)
 5. [How to Work on a Task](#how-to-work-on-a-task)
-6. [Backend Conventions (.NET 9)](#backend-conventions-net-9)
+6. [Backend Conventions (.NET 11)](#backend-conventions-net-11)
 7. [Frontend Conventions (React + Vite)](#frontend-conventions-react--vite)
 8. [Database & Migrations](#database--migrations)
 9. [Testing Requirements](#testing-requirements)
@@ -49,8 +49,8 @@ Read it fully before touching any file. Re-read the relevant sections before eac
 
 | Layer | Technology |
 |---|---|
-| API | .NET 9 — ASP.NET Core Web API |
-| ORM | Entity Framework Core 9 |
+| API | .NET 11 — ASP.NET Core Web API |
+| ORM | Entity Framework Core 11 |
 | Database | PostgreSQL 16 |
 | Metadata cache | Bounded in-process cache |
 | Metadata | Bounded HTTP adapters, optional button-triggered action |
@@ -188,7 +188,7 @@ Read it fully before touching any file. Re-read the relevant sections before eac
 
 ### Prerequisites
 
-- .NET 9 SDK
+- .NET 11 SDK
 - Node.js 20+
 - Docker + Docker Compose
 - `dotnet-ef` tool: `dotnet tool install --global dotnet-ef`
@@ -258,7 +258,7 @@ If a task requires installing a new NuGet or npm package, add it to the correct 
 
 ---
 
-## Backend Conventions (.NET 9)
+## Backend Conventions (.NET 11)
 
 ### General
 

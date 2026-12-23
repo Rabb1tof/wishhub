@@ -29,6 +29,8 @@
 .env
 .env.*
 !.env.example
+**/appsettings*.json
+**/wwwroot/avatars/
 
 # Frontend artifacts (it has its own Dockerfile / build context)
 frontend/node_modules
