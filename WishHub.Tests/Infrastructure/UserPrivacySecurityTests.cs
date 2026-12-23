@@ -10,6 +10,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using NSubstitute;
 using WishHub.Api.Controllers;
 using WishHub.Core.DTOs.Users;
@@ -36,8 +37,8 @@ public sealed class UserPrivacySecurityTests
     public async Task UpdateProfile_InvalidPrivacy_ReturnsBadRequestBeforeServiceCall(string scenario)
     {
         var service = ApiService();
-        using var server = Server(service);
-        using var client = server.CreateClient();
+        using var host = await StartHostAsync(service);
+        using var client = host.GetTestClient();
 
         using var response = await client.PutAsJsonAsync("/api/users/me", new
         {
@@ -91,8 +92,8 @@ public sealed class UserPrivacySecurityTests
     public async Task UpdateProfile_NamedPrivacy_AcceptsAndPersistsCaseInsensitiveValue(string privacy, WishlistPrivacy expected)
     {
         var apiService = ApiService();
-        using var server = Server(apiService);
-        using var client = server.CreateClient();
+        using var host = await StartHostAsync(apiService);
+        using var client = host.GetTestClient();
         using var response = await client.PutAsJsonAsync("/api/users/me", new { wishlistPrivacy = privacy });
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         await apiService.Received(1).UpdateProfileAsync(OwnerId,
@@ -115,8 +116,8 @@ public sealed class UserPrivacySecurityTests
     public async Task UpdateProfile_NullOrOmittedPrivacy_PreservesPrivacyAndUpdatesOtherFields(bool explicitNull)
     {
         var apiService = ApiService();
-        using var server = Server(apiService);
-        using var client = server.CreateClient();
+        using var host = await StartHostAsync(apiService);
+        using var client = host.GetTestClient();
         var payload = new Dictionary<string, string?> { ["displayName"] = "Updated name", ["bio"] = "Updated bio" };
         if (explicitNull) payload["wishlistPrivacy"] = null;
         using var response = await client.PutAsJsonAsync("/api/users/me", payload);
@@ -172,22 +173,23 @@ public sealed class UserPrivacySecurityTests
         return service;
     }
 
-    private static TestServer Server(IUserService service) => new(new WebHostBuilder()
-        .ConfigureServices(services =>
-        {
-            services.AddAuthorization();
-            services.AddSingleton(service);
-            services.AddControllers().AddApplicationPart(typeof(UsersController).Assembly);
-        })
-        .Configure(app =>
-        {
-            app.UseRouting();
-            app.Use((context, next) =>
+    private static Task<IHost> StartHostAsync(IUserService service) =>
+        new HostBuilder().ConfigureWebHost(web => web.UseTestServer()
+            .ConfigureServices(services =>
             {
-                context.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, OwnerId.ToString())], "validation-test"));
-                return next();
-            });
-            app.UseAuthorization();
-            app.UseEndpoints(endpoints => endpoints.MapControllers());
-        }));
+                services.AddAuthorization();
+                services.AddSingleton(service);
+                services.AddControllers().AddApplicationPart(typeof(UsersController).Assembly);
+            })
+            .Configure(app =>
+            {
+                app.UseRouting();
+                app.Use((context, next) =>
+                {
+                    context.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, OwnerId.ToString())], "validation-test"));
+                    return next();
+                });
+                app.UseAuthorization();
+                app.UseEndpoints(endpoints => endpoints.MapControllers());
+            })).StartAsync();
 }

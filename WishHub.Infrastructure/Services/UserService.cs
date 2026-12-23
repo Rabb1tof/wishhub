@@ -79,7 +79,7 @@ public class UserService : IUserService
     {
         await using var transaction = await _dbContext.Database.BeginTransactionAsync(ct);
         if (_dbContext.Database.IsNpgsql())
-            await _dbContext.Database.ExecuteSqlInterpolatedAsync(
+            await _dbContext.Database.ExecuteSqlAsync(
                 $"""SELECT 1 FROM "AspNetUsers" WHERE "Id" = {userId} FOR UPDATE""", ct);
         var user = await _userManager.FindByIdAsync(userId.ToString());
         if (user == null)
@@ -100,7 +100,7 @@ public class UserService : IUserService
         // Keep replacements for one owner ordered across API instances, like wishlist writes.
         await using var transaction = await _dbContext.Database.BeginTransactionAsync(ct);
         if (_dbContext.Database.IsNpgsql())
-            await _dbContext.Database.ExecuteSqlInterpolatedAsync(
+            await _dbContext.Database.ExecuteSqlAsync(
                 $"SELECT 1 FROM \"AspNetUsers\" WHERE \"Id\" = {userId} FOR UPDATE", ct);
         var user = await _userManager.FindByIdAsync(userId.ToString());
         if (user == null)

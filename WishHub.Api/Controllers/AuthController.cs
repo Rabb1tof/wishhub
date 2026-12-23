@@ -202,7 +202,7 @@ public class AuthController : ControllerBase
     }
 
     private Task LockUserAsync(Guid userId, CancellationToken ct) => _dbContext.Database.IsNpgsql()
-        ? _dbContext.Database.ExecuteSqlInterpolatedAsync(
+        ? _dbContext.Database.ExecuteSqlAsync(
             $"""SELECT 1 FROM "AspNetUsers" WHERE "Id" = {userId} FOR UPDATE""", ct)
         : Task.CompletedTask;
 }

@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using NSubstitute;
 using WishHub.Api.Hubs;
 using WishHub.Core.DTOs.Messages;
@@ -22,9 +23,9 @@ public class ChatHubSurfaceTests
     public async Task Invoke_RemovedMethod_ReturnsUnknownMethodWithoutServiceCalls(string method)
     {
         var messages = Substitute.For<IMessageService>();
-        using var server = CreateServer(messages);
+        using var host = await StartHostAsync(messages);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        using var socket = await ConnectAsync(server, Guid.NewGuid(), timeout.Token);
+        using var socket = await ConnectAsync(host, Guid.NewGuid(), timeout.Token);
         // A GUID is valid for the former read method and also valid as a group name.
         await SendAsync(socket, new
         {
@@ -52,11 +53,11 @@ public class ChatHubSurfaceTests
         };
         var messages = Substitute.For<IMessageService>();
         messages.SendMessageAsync(senderId, receiverId, message.Content, Arg.Any<CancellationToken>()).Returns(message);
-        using var server = CreateServer(messages);
+        using var host = await StartHostAsync(messages);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        using var receiver = await ConnectAsync(server, receiverId, timeout.Token);
-        using var sender = await ConnectAsync(server, senderId, timeout.Token);
-        using var observer = await ConnectAsync(server, Guid.NewGuid(), timeout.Token);
+        using var receiver = await ConnectAsync(host, receiverId, timeout.Token);
+        using var sender = await ConnectAsync(host, senderId, timeout.Token);
+        using var observer = await ConnectAsync(host, Guid.NewGuid(), timeout.Token);
 
         await SendAsync(sender, new
         {
@@ -91,29 +92,30 @@ public class ChatHubSurfaceTests
         Assert.Single(messages.ReceivedCalls());
     }
 
-    private static TestServer CreateServer(IMessageService messages) => new(new WebHostBuilder()
-        .ConfigureServices(services =>
-        {
-            services.AddSingleton(messages);
-            services.AddSignalR();
-            services.AddAuthorization();
-        })
-        .Configure(app =>
-        {
-            app.UseRouting();
-            app.Use((context, next) =>
+    private static Task<IHost> StartHostAsync(IMessageService messages) =>
+        new HostBuilder().ConfigureWebHost(web => web.UseTestServer()
+            .ConfigureServices(services =>
             {
-                context.User = new ClaimsPrincipal(new ClaimsIdentity(
-                    [new Claim(ClaimTypes.NameIdentifier, context.Request.Headers["X-Test-User"].ToString())], "Test"));
-                return next(context);
-            });
-            app.UseAuthorization();
-            app.UseEndpoints(endpoints => endpoints.MapHub<ChatHub>("/hubs/chat"));
-        }));
+                services.AddSingleton(messages);
+                services.AddSignalR();
+                services.AddAuthorization();
+            })
+            .Configure(app =>
+            {
+                app.UseRouting();
+                app.Use((context, next) =>
+                {
+                    context.User = new ClaimsPrincipal(new ClaimsIdentity(
+                        [new Claim(ClaimTypes.NameIdentifier, context.Request.Headers["X-Test-User"].ToString())], "Test"));
+                    return next(context);
+                });
+                app.UseAuthorization();
+                app.UseEndpoints(endpoints => endpoints.MapHub<ChatHub>("/hubs/chat"));
+            })).StartAsync();
 
-    private static async Task<WebSocket> ConnectAsync(TestServer server, Guid userId, CancellationToken ct)
+    private static async Task<WebSocket> ConnectAsync(IHost host, Guid userId, CancellationToken ct)
     {
-        var client = server.CreateWebSocketClient();
+        var client = host.GetTestServer().CreateWebSocketClient();
         client.ConfigureRequest = request => request.Headers["X-Test-User"] = userId.ToString();
         var socket = await client.ConnectAsync(new Uri("ws://localhost/hubs/chat"), ct);
         await SendAsync(socket, new { protocol = "json", version = 1 }, ct);

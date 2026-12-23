@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -25,8 +26,8 @@ public sealed class MetadataControllerTests
     public async Task Resolve_AnonymousRequest_ReturnsUnauthorizedWithoutServiceCall()
     {
         var service = new Spy();
-        using var server = Server(service);
-        using var client = server.CreateClient();
+        using var host = await StartHostAsync(service);
+        using var client = host.GetTestClient();
         using var response = await client.PostAsJsonAsync("/api/metadata/resolve", new { url = "https://ozon.ru/product/123/" });
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
         Assert.Empty(service.Urls);
@@ -36,8 +37,8 @@ public sealed class MetadataControllerTests
     public async Task Resolve_AuthorizedRequest_ReturnsFlatContractWithoutPriceOrPersistence()
     {
         var service = new Spy();
-        using var server = Server(service);
-        using var client = Authorized(server);
+        using var host = await StartHostAsync(service);
+        using var client = Authorized(host);
         using var response = await client.PostAsJsonAsync("/api/metadata/resolve", new { url = " https://ozon.ru/product/123/?sku=123&variant=red " });
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
@@ -70,8 +71,8 @@ public sealed class MetadataControllerTests
             _ => "https://ozon.ru/product/123/?x=" + new string('a', 2000)
         };
         var service = new Spy();
-        using var server = Server(service);
-        using var client = Authorized(server);
+        using var host = await StartHostAsync(service);
+        using var client = Authorized(host);
         using var response = await client.PostAsJsonAsync("/api/metadata/resolve", new { url });
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Empty(service.Urls);
@@ -83,8 +84,8 @@ public sealed class MetadataControllerTests
         const string prefix = "https://ozon.ru/product/123/?x=";
         var url = prefix + new string('a', 2000 - prefix.Length);
         var service = new Spy();
-        using var server = Server(service);
-        using var client = Authorized(server);
+        using var host = await StartHostAsync(service);
+        using var client = Authorized(host);
         using var response = await client.PostAsJsonAsync("/api/metadata/resolve", new { url = "  " + url + "  " });
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal(url, Assert.Single(service.Urls));
@@ -97,8 +98,8 @@ public sealed class MetadataControllerTests
     public async Task Resolve_SeventhRequest_IsRateLimitedPerUserWithoutQueue()
     {
         var service = new Spy();
-        using var server = Server(service);
-        using var client = Authorized(server);
+        using var host = await StartHostAsync(service);
+        using var client = Authorized(host);
         for (var i = 0; i < 6; i++)
         {
             using var accepted = await client.PostAsJsonAsync("/api/metadata/resolve", new { url = "https://ozon.ru/product/123/" });
@@ -107,34 +108,35 @@ public sealed class MetadataControllerTests
         using var rejected = await client.PostAsJsonAsync("/api/metadata/resolve", new { url = "https://ozon.ru/product/123/" });
         Assert.Equal(HttpStatusCode.TooManyRequests, rejected.StatusCode);
         Assert.Equal(6, service.Urls.Count);
-        using var anotherUser = Authorized(server, "second-user");
+        using var anotherUser = Authorized(host, "second-user");
         using var independent = await anotherUser.PostAsJsonAsync("/api/metadata/resolve", new { url = "https://ozon.ru/product/123/" });
         Assert.Equal(HttpStatusCode.OK, independent.StatusCode);
         Assert.Equal(7, service.Urls.Count);
     }
 
-    private static TestServer Server(Spy service) => new(new WebHostBuilder()
-        .ConfigureServices(services =>
-        {
-            services.AddAuthentication("test").AddScheme<AuthenticationSchemeOptions, TestAuthentication>("test", _ => { });
-            services.AddAuthorization();
-            services.AddProductMetadata(new ConfigurationBuilder().Build());
-            services.RemoveAll<IProductMetadataService>();
-            services.AddSingleton<IProductMetadataService>(service);
-            services.AddControllers().AddApplicationPart(typeof(MetadataController).Assembly);
-        })
-        .Configure(app =>
-        {
-            app.UseRouting();
-            app.UseAuthentication();
-            app.UseAuthorization();
-            app.UseRateLimiter();
-            app.UseEndpoints(endpoints => endpoints.MapControllers());
-        }));
+    private static Task<IHost> StartHostAsync(Spy service) =>
+        new HostBuilder().ConfigureWebHost(web => web.UseTestServer()
+            .ConfigureServices(services =>
+            {
+                services.AddAuthentication("test").AddScheme<AuthenticationSchemeOptions, TestAuthentication>("test", _ => { });
+                services.AddAuthorization();
+                services.AddProductMetadata(new ConfigurationBuilder().Build());
+                services.RemoveAll<IProductMetadataService>();
+                services.AddSingleton<IProductMetadataService>(service);
+                services.AddControllers().AddApplicationPart(typeof(MetadataController).Assembly);
+            })
+            .Configure(app =>
+            {
+                app.UseRouting();
+                app.UseAuthentication();
+                app.UseAuthorization();
+                app.UseRateLimiter();
+                app.UseEndpoints(endpoints => endpoints.MapControllers());
+            })).StartAsync();
 
-    private static HttpClient Authorized(TestServer server, string user = "first-user")
+    private static HttpClient Authorized(IHost host, string user = "first-user")
     {
-        var client = server.CreateClient();
+        var client = host.GetTestClient();
         client.DefaultRequestHeaders.Add("X-Test-User", user);
         return client;
     }

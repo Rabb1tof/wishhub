@@ -172,7 +172,7 @@ public class FriendshipService : IFriendshipService
     {
         // Database order is identical for A/B and B/A, including across API instances.
         if (_dbContext.Database.IsNpgsql())
-            await _dbContext.Database.ExecuteSqlInterpolatedAsync(
+            await _dbContext.Database.ExecuteSqlAsync(
                 $"SELECT 1 FROM \"AspNetUsers\" WHERE \"Id\" = {firstUserId} OR \"Id\" = {secondUserId} ORDER BY \"Id\" FOR UPDATE", ct);
     }
 

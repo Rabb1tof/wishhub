@@ -25,7 +25,7 @@ public static class PasswordRequestLimits
                 options.ForwardLimit = configuration.GetValue("ReverseProxy:ForwardLimit", 1);
                 if (options.ForwardLimit is < 1 or > 4)
                     throw new InvalidOperationException("ReverseProxy:ForwardLimit must be between 1 and 4.");
-                options.KnownNetworks.Clear();
+                options.KnownIPNetworks.Clear();
                 options.KnownProxies.Clear();
                 foreach (var proxy in trustedProxies)
                     options.KnownProxies.Add(proxy);

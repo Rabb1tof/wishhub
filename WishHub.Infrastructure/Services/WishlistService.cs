@@ -136,7 +136,7 @@ public class WishlistService(AppDbContext dbContext, IWishlistImageStorage image
     {
         // Legacy duplicate rows must survive migration, so serialize URL checks per owner.
         if (dbContext.Database.IsNpgsql())
-            await dbContext.Database.ExecuteSqlInterpolatedAsync(
+            await dbContext.Database.ExecuteSqlAsync(
                 $"SELECT 1 FROM \"AspNetUsers\" WHERE \"Id\" = {ownerId} FOR UPDATE", ct);
     }
     private async Task EnsureUniqueUrlAsync(Guid ownerId, string url, Guid? excludedId, CancellationToken ct)
@@ -186,7 +186,7 @@ public class WishlistService(AppDbContext dbContext, IWishlistImageStorage image
             IsReservedByMe = reservedByMe,
             SortOrder = item.SortOrder,
             CreatedAt = item.CreatedAt,
-            ReservedBy = reservedByMe && item.ReservedBy != null ? new UserDto
+            ReservedBy = reservedByMe && item.ReservedBy != null ? new ReservationUserDto
             {
                 Id = item.ReservedBy.Id,
                 Username = item.ReservedBy.UserName!,

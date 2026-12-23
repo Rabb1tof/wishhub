@@ -14,10 +14,10 @@ public class WishlistItemDto
     public bool IsReservedByMe { get; set; }
     public int SortOrder { get; set; }
     public DateTime CreatedAt { get; set; }
-    public UserDto? ReservedBy { get; set; }
+    public ReservationUserDto? ReservedBy { get; set; }
 }
 
-public class UserDto
+public class ReservationUserDto
 {
     public Guid Id { get; set; }
     public string Username { get; set; } = string.Empty;

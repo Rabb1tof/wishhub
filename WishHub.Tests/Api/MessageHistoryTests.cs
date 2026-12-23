@@ -10,6 +10,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Npgsql;
 using WishHub.Api.Controllers;
 using WishHub.Core.DTOs.Messages;
@@ -31,8 +32,8 @@ public sealed class MessageHistoryTests
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");
         await connection.OpenAsync();
-        using var server = CreateServer(options => options.UseSqlite(connection));
-        using var scope = server.Services.CreateScope();
+        using var host = await StartHostAsync(options => options.UseSqlite(connection));
+        using var scope = host.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         await db.Database.EnsureCreatedAsync();
         var owner = NewUser("owner");
@@ -46,7 +47,7 @@ public sealed class MessageHistoryTests
         db.AddRange(owner, peer, third, visible, hidden, sent, unrelated, foreign);
         await db.SaveChangesAsync();
 
-        using var client = ClientAs(server, owner);
+        using var client = ClientAs(host, owner);
         var uri = $"/api/messages/{peer.Id}/read-batch";
         foreach (var request in new object[] { new { }, new { messageIds = Array.Empty<Guid>() }, new { messageIds = new Guid[101] } })
         {
@@ -70,7 +71,7 @@ public sealed class MessageHistoryTests
     [Trait("Category", "Integration")]
     public async Task History_PostgresEqualTimestampsAndNewMessage_CursorTraversesWithoutGaps()
     {
-        await WithPostgres(async (server, db, _) =>
+        await WithPostgres(async (host, db, _) =>
         {
             var owner = NewUser("owner");
             var peer = NewUser("peer");
@@ -80,7 +81,7 @@ public sealed class MessageHistoryTests
             db.AddRange(owner, peer, third, foreign);
             db.AddRange(messages);
             await db.SaveChangesAsync();
-            using var client = ClientAs(server, owner);
+            using var client = ClientAs(host, owner);
             var route = $"/api/messages/{peer.Id}";
 
             using var latest = await client.GetAsync(route);
@@ -109,7 +110,7 @@ public sealed class MessageHistoryTests
     [Trait("Category", "Integration")]
     public async Task Dialogs_PostgresManyPartners_UsesTwoQueriesAndPreservesProfilePrivacy()
     {
-        await WithPostgres(async (server, db, reads) =>
+        await WithPostgres(async (host, db, reads) =>
         {
             var owner = NewUser("owner");
             var peers = Enumerable.Range(1, 8).Select(i => NewUser("peer-" + i)).ToArray();
@@ -136,7 +137,7 @@ public sealed class MessageHistoryTests
             db.Messages.Add(NewMessage(99, peers[0], peers[1]));
             await db.SaveChangesAsync();
 
-            using var client = ClientAs(server, owner);
+            using var client = ClientAs(host, owner);
             reads.Count = 0;
             var dialogs = (await client.GetFromJsonAsync<DialogDto[]>("/api/messages/dialogs"))!;
             Assert.Equal(2, reads.Count);
@@ -155,39 +156,40 @@ public sealed class MessageHistoryTests
         });
     }
 
-    private static TestServer CreateServer(Action<DbContextOptionsBuilder> configure) => new(new WebHostBuilder()
-        .ConfigureServices(services =>
-        {
-            services.AddDbContext<AppDbContext>(configure);
-            services.AddIdentityCore<User>().AddEntityFrameworkStores<AppDbContext>();
-            services.AddSingleton(new AvatarStorage(Path.GetTempPath()));
-            services.AddScoped<IUserService, UserService>();
-            services.AddScoped<IMessageService, MessageService>();
-            services.AddSignalR();
-            services.AddAuthorization();
-            services.AddControllers().AddApplicationPart(typeof(MessagesController).Assembly);
-        })
-        .Configure(app =>
-        {
-            app.UseRouting();
-            app.Use((context, next) =>
+    private static Task<IHost> StartHostAsync(Action<DbContextOptionsBuilder> configure) =>
+        new HostBuilder().ConfigureWebHost(web => web.UseTestServer()
+            .ConfigureServices(services =>
             {
-                context.User = new ClaimsPrincipal(new ClaimsIdentity(
-                    [new Claim(ClaimTypes.NameIdentifier, context.Request.Headers["X-Test-User"].ToString())], "Test"));
-                return next(context);
-            });
-            app.UseAuthorization();
-            app.UseEndpoints(endpoints => endpoints.MapControllers());
-        }));
+                services.AddDbContext<AppDbContext>(configure);
+                services.AddIdentityCore<User>().AddEntityFrameworkStores<AppDbContext>();
+                services.AddSingleton(new AvatarStorage(Path.GetTempPath()));
+                services.AddScoped<IUserService, UserService>();
+                services.AddScoped<IMessageService, MessageService>();
+                services.AddSignalR();
+                services.AddAuthorization();
+                services.AddControllers().AddApplicationPart(typeof(MessagesController).Assembly);
+            })
+            .Configure(app =>
+            {
+                app.UseRouting();
+                app.Use((context, next) =>
+                {
+                    context.User = new ClaimsPrincipal(new ClaimsIdentity(
+                        [new Claim(ClaimTypes.NameIdentifier, context.Request.Headers["X-Test-User"].ToString())], "Test"));
+                    return next(context);
+                });
+                app.UseAuthorization();
+                app.UseEndpoints(endpoints => endpoints.MapControllers());
+            })).StartAsync();
 
-    private static HttpClient ClientAs(TestServer server, User user)
+    private static HttpClient ClientAs(IHost host, User user)
     {
-        var client = server.CreateClient();
+        var client = host.GetTestClient();
         client.DefaultRequestHeaders.Add("X-Test-User", user.Id.ToString());
         return client;
     }
 
-    private static async Task WithPostgres(Func<TestServer, AppDbContext, Reads, Task> run)
+    private static async Task WithPostgres(Func<IHost, AppDbContext, Reads, Task> run)
     {
         var connectionString = Environment.GetEnvironmentVariable("WISHHUB_TEST_POSTGRES")!;
         var schema = "messages_" + Guid.NewGuid().ToString("N");
@@ -199,13 +201,13 @@ public sealed class MessageHistoryTests
         try
         {
             var reads = new Reads();
-            using var server = CreateServer(options => options
+            using var host = await StartHostAsync(options => options
                 .UseNpgsql(scoped, postgres => postgres.MigrationsHistoryTable("__EFMigrationsHistory", schema))
                 .AddInterceptors(reads));
-            using var scope = server.Services.CreateScope();
+            using var scope = host.Services.CreateScope();
             var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
             await db.Database.MigrateAsync();
-            await run(server, db, reads);
+            await run(host, db, reads);
         }
         finally
         {

@@ -2,6 +2,7 @@ using System.IdentityModel.Tokens.Jwt;
 using System.Net.WebSockets;
 using System.Security.Claims;
 using System.Text;
+using System.Text.Json;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IdentityModel.Tokens;
@@ -23,6 +24,20 @@ public class AuthControllerTests : IClassFixture<WebApplicationFactory<Program>>
     public AuthControllerTests(WebApplicationFactory<Program> factory)
     {
         _factory = factory;
+    }
+
+    [Fact]
+    public async Task Swagger_Development_DescribesAuthenticationAndWishlist()
+    {
+        using var client = _factory.CreateClient();
+        using var document = await client.GetFromJsonAsync<JsonDocument>("/swagger/v1/swagger.json");
+        var root = document!.RootElement;
+        var components = root.GetProperty("components");
+        Assert.Equal("Authorization", components.GetProperty("securitySchemes").GetProperty("Bearer").GetProperty("name").GetString());
+        Assert.True(root.GetProperty("security")[0].TryGetProperty("Bearer", out _));
+        var schemas = components.GetProperty("schemas");
+        Assert.True(schemas.GetProperty("AuthResponse").GetProperty("properties").TryGetProperty("user", out _));
+        Assert.True(schemas.GetProperty("WishlistItemDto").GetProperty("properties").TryGetProperty("reservedBy", out _));
     }
 
     [Fact]
