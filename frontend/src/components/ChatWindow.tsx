@@ -2,10 +2,13 @@ import { useState, useRef, useEffect, useLayoutEffect, useMemo } from 'react'
 import { useMessages, useSendMessage, useMarkMessagesAsRead } from '@/api/useMessages'
 import type { Message } from '@/types/messages'
 import { useAuthStore } from '@/store/auth'
+import { UserAvatar } from './UserAvatar'
 
 interface ChatWindowProps {
   userId: string
   userName: string
+  avatarUrl?: string
+  onBack?: () => void
 }
 
 function compareMessages(a: Message, b: Message) {
@@ -15,7 +18,7 @@ function compareMessages(a: Message, b: Message) {
     || a.id.localeCompare(b.id)
 }
 
-export function ChatWindow({ userId, userName }: ChatWindowProps) {
+export function ChatWindow({ userId, userName, avatarUrl, onBack }: ChatWindowProps) {
   const sessionVersion = useAuthStore((state) => state.sessionVersion)
   const history = useMessages(userId)
   const messages = useMemo(() => {
@@ -96,14 +99,22 @@ export function ChatWindow({ userId, userName }: ChatWindowProps) {
   }
 
   return (
-    <div className="flex flex-col h-full">
-      <div className="p-4 border-b">
-        <h3 className="font-semibold">{userName}</h3>
+    <div className="wh-chat">
+      <div className="wh-messages-header">
+        {onBack && (
+          <button type="button" className="wh-chat-action wh-chat-back" aria-label="К списку диалогов" onClick={onBack}>
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M20 12H4m7-7-7 7 7 7" />
+            </svg>
+          </button>
+        )}
+        <span aria-hidden="true"><UserAvatar displayName={userName} avatarUrl={avatarUrl} size="sm" /></span>
+        <h2>{userName}</h2>
       </div>
 
       <div
         ref={viewportRef}
-        className="flex-1 overflow-y-auto p-4 space-y-4 [overflow-anchor:none]"
+        className="wh-chat-history"
         onScroll={(event) => {
           const viewport = event.currentTarget
           followLatest.current = viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop < 24
@@ -113,7 +124,7 @@ export function ChatWindow({ userId, userName }: ChatWindowProps) {
         {history.isLoadingError && (
           <div>
             <p role="alert">Не удалось загрузить сообщения.</p>
-            <button type="button" className="text-blue-700 underline" onClick={() => void history.refetch()}>
+            <button type="button" className="wh-button wh-button--quiet" onClick={() => void history.refetch()}>
               Повторить загрузку
             </button>
           </div>
@@ -123,7 +134,7 @@ export function ChatWindow({ userId, userName }: ChatWindowProps) {
             <button
               type="button"
               disabled={history.isFetching}
-              className="text-blue-700 underline disabled:opacity-50"
+              className="wh-button wh-button--quiet"
               onClick={() => void loadOlder()}
             >
               {history.isFetchingNextPage ? 'Загрузка...' : 'Загрузить более ранние сообщения'}
@@ -136,21 +147,13 @@ export function ChatWindow({ userId, userName }: ChatWindowProps) {
             key={message.id}
             data-chat-message
             data-unread-id={message.senderId === userId && !message.isRead ? message.id : undefined}
-            className={`flex ${message.senderId === userId ? 'justify-start' : 'justify-end'}`}
+            className={message.senderId === userId ? 'wh-bubble' : 'wh-bubble wh-bubble--mine'}
           >
-            <div
-              className={`max-w-[70%] px-4 py-2 rounded-lg ${
-                message.senderId === userId
-                  ? 'bg-gray-200 text-gray-800'
-                  : 'bg-blue-600 text-white'
-              }`}
-            >
-              <p>{message.content}</p>
-              <p className="text-xs opacity-70 mt-1">
-                {new Date(message.createdAt).toLocaleTimeString()}
-                {message.senderId !== userId && message.isRead && ' ✓'}
-              </p>
-            </div>
+            <p>{message.content}</p>
+            <time dateTime={message.createdAt}>
+              {new Date(message.createdAt).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}
+              {message.senderId !== userId && message.isRead && ' ✓'}
+            </time>
           </div>
         ))}
       </div>
@@ -158,13 +161,13 @@ export function ChatWindow({ userId, userName }: ChatWindowProps) {
       {readFailed && readBatch && (
         <div className="px-4">
           <p role="alert" className="text-red-600">Не удалось отметить сообщения прочитанными.</p>
-          <button type="button" className="text-blue-700 underline" onClick={() => { if (visible) markAsRead(readBatch) }} disabled={!visible}>
+          <button type="button" className="wh-button wh-button--quiet" onClick={() => { if (visible) markAsRead(readBatch) }} disabled={!visible}>
             Повторить отметку
           </button>
         </div>
       )}
       {sendMessage.isError && <p role="alert" className="text-red-600 px-4">Не удалось отправить сообщение. Попробуйте ещё раз.</p>}
-      <form onSubmit={handleSend} className="p-4 border-t flex gap-2">
+      <form onSubmit={handleSend} className="wh-composer">
         <input
           type="text"
           aria-label="Текст сообщения"
@@ -173,14 +176,17 @@ export function ChatWindow({ userId, userName }: ChatWindowProps) {
           value={newMessage}
           onChange={(event) => setNewMessage(event.target.value)}
           placeholder="Написать сообщение..."
-          className="flex-1 px-4 py-2 border rounded-md"
+          className="wh-input"
         />
         <button
           type="submit"
           disabled={sendMessage.isPending || !newMessage.trim()}
-          className="px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 disabled:opacity-50"
+          className="wh-button wh-button--primary"
+          aria-label="Отправить"
         >
-          Отправить
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="m3 10 18-7-7 18-3-8-8-3ZM11 13 21 3" />
+          </svg>
         </button>
       </form>
     </div>

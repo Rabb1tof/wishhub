@@ -224,6 +224,17 @@ it.each([true, false])('keeps the cached dialog list on background failure (empt
   expect(screen.queryByRole('alert')).toBeNull()
 })
 
+it('opens a friend from the empty dialog list and returns from their first chat', async () => {
+  mount('/messages')
+  fireEvent.click(await screen.findByRole('link', { name: 'Выбрать друга' }))
+  fireEvent.click(await screen.findByRole('link', { name: 'Написать' }))
+  await screen.findByRole('heading', { name: 'Friend' })
+  expect(screen.getByRole('textbox', { name: 'Текст сообщения' })).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'К списку диалогов' }))
+  expect(screen.queryByRole('textbox', { name: 'Текст сообщения' })).toBeNull()
+  expect(screen.getByText('Нет диалогов')).toBeTruthy()
+})
+
 it('starts the first conversation with a selected friend who has no dialog', async () => {
   const normal = adapter.getMockImplementation()!
   adapter.mockImplementation(async (config) => config.url === '/messages/friend' && config.method === 'post'
@@ -254,6 +265,26 @@ it('keeps recipient drafts isolated while the previous send completes', async ()
   await act(async () => { finish() })
   expect(input.value).toBe('For second only')
   expect(adapter.mock.calls.filter(([c]) => c.method === 'post').map(([c]) => c.url)).toEqual(['/messages/friend'])
+})
+
+it('shows only populated request sections and lets the user retry a failed friends list', async () => {
+  const normal = adapter.getMockImplementation()!
+  let first = true
+  adapter.mockImplementation(async config => {
+    if (config.url === '/friends' && first) {
+      first = false
+      fail(config)
+    }
+    if (config.url === '/friends/requests?type=incoming') return response(config, [{ id: 'pending', from: second }])
+    return normal(config)
+  })
+  mount('/friends')
+  await screen.findByText('Не удалось загрузить друзей.')
+  await screen.findByRole('button', { name: 'Принять' })
+  expect(screen.queryByText('Исходящие заявки')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Повторить' }))
+  expect((await screen.findByRole('link', { name: 'Написать' })).getAttribute('href')).toBe('/messages?user=friend')
+  expect(screen.queryByRole('alert')).toBeNull()
 })
 
 it('removes an accepted friend by user id and refreshes the list', async () => {
