@@ -28,10 +28,10 @@ function deferred<T>() {
   return { promise, resolve }
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   adapter = vi.fn<AxiosAdapter>(async (config) => response(config, imageBlob))
   api.defaults.adapter = adapter
-  useAuthStore.setState({ user: { id: ownerId, username: 'owner', displayName: 'Owner' }, accessToken: 'image-token', refreshToken: null })
+  await useAuthStore.getState().setAuth({ user: { id: ownerId, username: 'owner', displayName: 'Owner' }, accessToken: 'image-token', refreshToken: 'image-refresh', expiresAt: '2099-01-01' })
   let objectId = 0
   createObjectURL = vi.fn<(blob: Blob | MediaSource) => string>(() => `blob:managed-${++objectId}`)
   revokeObjectURL = vi.fn<(url: string) => void>()
@@ -40,10 +40,10 @@ beforeEach(() => {
     static revokeObjectURL = revokeObjectURL
   })
 })
-afterEach(() => {
+afterEach(async () => {
   cleanup()
   api.defaults.adapter = originalAdapter
-  useAuthStore.getState().clearAuth()
+  await useAuthStore.getState().clearAuth()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
@@ -103,7 +103,9 @@ describe('managed image API', () => {
     const config = adapter.mock.calls[0][0]
     expect(config).toMatchObject({ method: 'post', baseURL: '/api', url: '/wishlist-images' })
     expect(config.headers.get('Authorization')).toBe('Bearer image-token')
-    expect(config.signal).toBe(controller.signal)
+    expect(config.signal?.aborted).toBe(false)
+    controller.abort()
+    expect(config.signal?.aborted).toBe(true)
     expect(config.data).toBeInstanceOf(FormData)
     expect((config.data as FormData).get('file')).toBe(file)
     expect(Array.from((config.data as FormData).keys())).toEqual(['file'])
@@ -127,7 +129,9 @@ describe('managed image API', () => {
     const config = adapter.mock.calls[0][0]
     expect(config).toMatchObject({ method: 'get', baseURL: '/api', url: path.slice(4), responseType: 'blob' })
     expect(config.headers.get('Authorization')).toBe('Bearer image-token')
-    expect(config.signal).toBe(controller.signal)
+    expect(config.signal?.aborted).toBe(false)
+    controller.abort()
+    expect(config.signal?.aborted).toBe(true)
   })
 
   it.each([
@@ -211,7 +215,7 @@ describe('managed ItemImage', () => {
     })
     const { unmount } = render(<ItemImage imageUrl={path} name="Gift" />)
     await screen.findByRole('img', { name: 'Gift' })
-    act(() => useAuthStore.getState().clearAuth())
+    await act(async () => { await useAuthStore.getState().clearAuth() })
     expect(screen.queryByRole('img')).toBeNull()
     expect(revokeObjectURL).toHaveBeenCalledExactlyOnceWith('blob:managed-1')
     await waitFor(() => expect(adapter).toHaveBeenCalledTimes(2))
@@ -222,8 +226,11 @@ describe('managed ItemImage', () => {
     expect(screen.getByText('Нет изображения')).toBeTruthy()
     expect(adapter.mock.calls.map(([config]) => config.url)).toEqual([path.slice(4), path.slice(4)])
     expect(useAuthStore.getState().accessToken).toBeNull()
-    act(() => useAuthStore.setState({ user: { id: 'another-user', username: 'other', displayName: 'Other' }, accessToken: 'next-token' }))
+    const nextImage = deferred<void>()
+    adapter.mockImplementationOnce(async config => { await nextImage.promise; return response(config, imageBlob) })
+    await act(async () => { await useAuthStore.getState().setAuth({ user: { id: 'another-user', username: 'other', displayName: 'Other' }, accessToken: 'next-token', refreshToken: 'next-refresh', expiresAt: '2099-01-01' }) })
     expect(screen.queryByRole('img')).toBeNull()
+    await act(async () => nextImage.resolve())
     expect((await screen.findByRole('img', { name: 'Gift' })).getAttribute('src')).toBe('blob:managed-2')
     expect(adapter.mock.calls[2][0].headers.get('Authorization')).toBe('Bearer next-token')
     unmount()
@@ -233,9 +240,12 @@ describe('managed ItemImage', () => {
   it('resets the image when account identity changes even if the token value is unchanged', async () => {
     render(<ItemImage imageUrl={path} name="Gift" />)
     await screen.findByRole('img', { name: 'Gift' })
-    act(() => useAuthStore.setState({ user: { id: 'another-user', username: 'other', displayName: 'Other' } }))
+    const nextImage = deferred<void>()
+    adapter.mockImplementationOnce(async config => { await nextImage.promise; return response(config, imageBlob) })
+    await act(async () => { await useAuthStore.getState().setAuth({ user: { id: 'another-user', username: 'other', displayName: 'Other' }, accessToken: 'image-token', refreshToken: 'next-refresh', expiresAt: '2099-01-01' }) })
     expect(screen.queryByRole('img')).toBeNull()
     expect(revokeObjectURL).toHaveBeenCalledExactlyOnceWith('blob:managed-1')
+    await act(async () => nextImage.resolve())
     expect((await screen.findByRole('img', { name: 'Gift' })).getAttribute('src')).toBe('blob:managed-2')
     expect(adapter).toHaveBeenCalledTimes(2)
   })
@@ -260,7 +270,7 @@ describe('managed ItemImage', () => {
   })
 
   it('loads a public managed image anonymously without a bearer token', async () => {
-    useAuthStore.getState().clearAuth()
+    await useAuthStore.getState().clearAuth()
     render(<ItemImage imageUrl={path} name="Public gift" />)
     expect((await screen.findByRole('img', { name: 'Public gift' })).getAttribute('src')).toBe('blob:managed-1')
     expect(adapter).toHaveBeenCalledTimes(1)

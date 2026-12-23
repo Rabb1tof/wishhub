@@ -1,6 +1,8 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.OpenApi;
 using WishHub.Api;
 using WishHub.Api.Extensions;
+using WishHub.Api.Authentication;
 using WishHub.Api.Hubs;
 using WishHub.Api.Middleware;
 using WishHub.Core.Interfaces;
@@ -11,7 +13,7 @@ namespace WishHub.Api;
 
 public class Program
 {
-    public static void Main(string[] args)
+    public static async Task Main(string[] args)
     {
         var builder = WebApplication.CreateBuilder(args);
 
@@ -27,7 +29,10 @@ public class Program
         builder.Services.AddScoped<INotificationService, NotificationService>();
 
         builder.Services.AddProductMetadata(builder.Configuration);
+        builder.Services.AddPasswordRequestLimits(builder.Configuration);
+        builder.Services.AddHostedService<RefreshTokenCleanup>();
         builder.Services.AddWishlistImages(builder.Configuration, builder.Environment);
+        builder.Services.AddAvatarFiles(builder.Configuration, builder.Environment);
 
         // Add SignalR
         builder.Services.AddSingleton<Microsoft.AspNetCore.SignalR.IUserIdProvider, ChatUserIdProvider>();
@@ -55,6 +60,7 @@ public class Program
                 policy.WithOrigins("http://localhost:5173", "http://localhost:3000")
                       .AllowAnyMethod()
                       .AllowAnyHeader()
+                      .WithExposedHeaders("X-Next-Before")
                       .AllowCredentials();
             });
         });
@@ -62,27 +68,17 @@ public class Program
         // Add Swagger with JWT support
         builder.Services.AddSwaggerGen(c =>
         {
-            c.AddSecurityDefinition("Bearer", new Microsoft.OpenApi.Models.OpenApiSecurityScheme
+            c.AddSecurityDefinition("Bearer", new OpenApiSecurityScheme
             {
                 Description = "JWT Authorization header using the Bearer scheme. Example: \"Bearer {token}\"",
                 Name = "Authorization",
-                In = Microsoft.OpenApi.Models.ParameterLocation.Header,
-                Type = Microsoft.OpenApi.Models.SecuritySchemeType.ApiKey,
+                In = ParameterLocation.Header,
+                Type = SecuritySchemeType.ApiKey,
                 Scheme = "Bearer"
             });
-            c.AddSecurityRequirement(new Microsoft.OpenApi.Models.OpenApiSecurityRequirement
+            c.AddSecurityRequirement(document => new OpenApiSecurityRequirement
             {
-                {
-                    new Microsoft.OpenApi.Models.OpenApiSecurityScheme
-                    {
-                        Reference = new Microsoft.OpenApi.Models.OpenApiReference
-                        {
-                            Type = Microsoft.OpenApi.Models.ReferenceType.SecurityScheme,
-                            Id = "Bearer"
-                        }
-                    },
-                    Array.Empty<string>()
-                }
+                [new OpenApiSecuritySchemeReference("Bearer", document)] = []
             });
         });
 
@@ -91,6 +87,8 @@ public class Program
         // Configure the HTTP request pipeline
         // CORS должен быть ПЕРВЫМ — обрабатывает preflight до других middleware
         app.UseCors("AllowFrontend");
+        if (!string.IsNullOrWhiteSpace(app.Configuration["ReverseProxy:KnownProxies"]))
+            app.UseForwardedHeaders();
 
         app.UseMiddleware<ExceptionHandlingMiddleware>();
 
@@ -103,21 +101,23 @@ public class Program
         app.UseHttpsRedirection();
 
         // Serve static files (avatars)
-        app.UseStaticFiles();
+        app.UseAvatarFiles();
 
         app.UseAuthentication();
         app.UseAuthorization();
         app.UseRateLimiter();
 
         app.MapControllers();
-        app.MapHub<ChatHub>("/hubs/chat");
+        app.MapHub<ChatHub>("/hubs/chat", options => options.CloseOnAuthenticationExpiration = true);
         app.MapHealthChecks("/health");
 
         // Run database migrations at startup
-        using var scope = app.Services.CreateScope();
-        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-        db.Database.Migrate();
+        await using (var scope = app.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            await db.Database.MigrateAsync();
+        }
 
-        app.Run();
+        await app.RunAsync();
     }
 }

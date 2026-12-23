@@ -1,6 +1,7 @@
 using System.ComponentModel.DataAnnotations;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
+using WishHub.Api.Authentication;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Net.Http.Headers;
 using WishHub.Core.DTOs.Wishlist;
@@ -77,7 +78,7 @@ public sealed class WishlistImagesController(IWishlistImageService images, ILogg
     }
 
     [HttpGet("{ownerId}/{fileName}")]
-    [AllowAnonymous]
+    [OptionalViewer]
     public async Task<IActionResult> GetImage(string ownerId, string fileName, CancellationToken ct)
     {
         Response.Headers.CacheControl = "private, no-store";

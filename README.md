@@ -15,7 +15,7 @@ API-образ использует Alpine composite-extra с полноценн
 
 ## Локальная разработка
 
-Требуются .NET 9 SDK, Node.js 24, PostgreSQL 16 либо Docker Desktop.
+Требуются .NET 11 SDK, Node.js 24, PostgreSQL 16 либо Docker Desktop.
 
 ```sh
 cp .env.example .env

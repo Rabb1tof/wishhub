@@ -14,7 +14,7 @@ public sealed class WishlistImageService(
         // The same owner row lock protects card saves from concurrent orphan cleanup.
         await using var transaction = await dbContext.Database.BeginTransactionAsync(ct);
         if (dbContext.Database.IsNpgsql())
-            await dbContext.Database.ExecuteSqlInterpolatedAsync(
+            await dbContext.Database.ExecuteSqlAsync(
                 $"SELECT 1 FROM \"AspNetUsers\" WHERE \"Id\" = {ownerId} FOR UPDATE", ct);
         if (!await dbContext.Users.AnyAsync(user => user.Id == ownerId, ct))
             throw new ValidationException("Wishlist owner does not exist.");

@@ -68,7 +68,7 @@ public sealed class WishlistPostgresMigrationTests
             db.Products.AddRange(fixtures.Select(fixture => fixture.Product));
             await db.SaveChangesAsync();
             foreach (var fixture in fixtures)
-                await db.Database.ExecuteSqlInterpolatedAsync($"INSERT INTO \"WishlistItems\" (\"Id\", \"OwnerId\", \"ProductId\", \"CustomName\", \"IsReserved\", \"SortOrder\", \"CreatedAt\") VALUES ({Guid.NewGuid()}, {ownerId}, {fixture.Product.Id}, {fixture.CustomName}, {false}, {100}, {createdAt})");
+                await db.Database.ExecuteSqlAsync($"INSERT INTO \"WishlistItems\" (\"Id\", \"OwnerId\", \"ProductId\", \"CustomName\", \"IsReserved\", \"SortOrder\", \"CreatedAt\") VALUES ({Guid.NewGuid()}, {ownerId}, {fixture.Product.Id}, {fixture.CustomName}, {false}, {100}, {createdAt})");
             db.ChangeTracker.Clear();
 
             await migrator.MigrateAsync("20261030190000_AddWishlistItemSnapshots");

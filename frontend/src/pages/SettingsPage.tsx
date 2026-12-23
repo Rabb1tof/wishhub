@@ -1,58 +1,63 @@
-import { useState, useEffect, type FormEvent } from 'react'
+import { useState, type FormEvent } from 'react'
 import { Layout } from '@/components/Layout'
 import { useMyProfile, useUpdateProfile, useChangePassword, useUploadAvatar } from '@/api/useProfile'
+import type { UpdateProfileRequest } from '@/api/useProfile'
 import { UserAvatar } from '@/components/UserAvatar'
 import { ConnectedAccountsSection } from '@/components/ConnectedAccountsSection'
 
+const privacyValues: Record<string, NonNullable<UpdateProfileRequest['wishlistPrivacy']>> = {
+  public: 'public', friendsonly: 'friendsOnly', private: 'private',
+}
+
 export function SettingsPage() {
-  const { data: profile, isLoading } = useMyProfile()
+  const { data: profile, isLoading, isError, refetch } = useMyProfile()
   const updateProfile = useUpdateProfile()
   const changePassword = useChangePassword()
   const uploadAvatar = useUploadAvatar()
 
-  const [displayName, setDisplayName] = useState('')
-  const [bio, setBio] = useState('')
-  const [wishlistPrivacy, setWishlistPrivacy] = useState<'public' | 'friendsOnly' | 'private'>('public')
+  const [edits, setEdits] = useState<UpdateProfileRequest>({})
   const [currentPassword, setCurrentPassword] = useState('')
   const [newPassword, setNewPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
 
-  // Initialize form when profile loads (only once)
-  useEffect(() => {
-    if (profile) {
-      setDisplayName(profile.displayName)
-      setBio(profile.bio || '')
-      // Map backend CamelCase to frontend camelCase
-      const privacyMap: Record<string, 'public' | 'friendsOnly' | 'private'> = {
-        'Public': 'public',
-        'public': 'public',
-        'FriendsOnly': 'friendsOnly',
-        'friendsonly': 'friendsOnly',
-        'Private': 'private',
-        'private': 'private'
-      }
-      setWishlistPrivacy(privacyMap[profile.wishlistPrivacy] ?? 'public')
-    }
-  }, [profile])
-
-  const handleProfileSubmit = async (e: FormEvent) => {
-    e.preventDefault()
-    await updateProfile.mutateAsync({ displayName, bio, wishlistPrivacy })
+  const privacy = privacyValues[profile?.wishlistPrivacy.toLowerCase() ?? ''] ?? 'private'
+  const changeField = <K extends keyof UpdateProfileRequest>(key: K, value: UpdateProfileRequest[K], saved: UpdateProfileRequest[K]) => {
+    setEdits(current => {
+      const next = { ...current }
+      const savingThisField = updateProfile.isPending && updateProfile.variables?.[key] !== undefined
+      if (value === saved && !savingThisField) delete next[key]
+      else next[key] = value
+      return next
+    })
   }
 
-  const handlePasswordSubmit = async (e: FormEvent) => {
+  const handleProfileSubmit = (e: FormEvent) => {
+    e.preventDefault()
+    if (updateProfile.isPending || !Object.keys(edits).length) return
+    updateProfile.mutate(edits, {
+      onSuccess: (_, submitted) => setEdits(current => {
+        const next = { ...current }
+        for (const field of Object.keys(submitted) as (keyof UpdateProfileRequest)[]) {
+          if (next[field] === submitted[field]) delete next[field]
+        }
+        return next
+      }),
+    })
+  }
+
+  const handlePasswordSubmit = (e: FormEvent) => {
     e.preventDefault()
     if (newPassword !== confirmPassword) return
-    await changePassword.mutateAsync({ currentPassword, newPassword })
-    setCurrentPassword('')
-    setNewPassword('')
-    setConfirmPassword('')
+    changePassword.mutate({ currentPassword, newPassword }, {
+      onSuccess: () => { setCurrentPassword(''); setNewPassword(''); setConfirmPassword('') },
+    })
   }
 
-  const handleAvatarChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleAvatarChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     if (!file) return
-    await uploadAvatar.mutateAsync(file)
+    uploadAvatar.mutate(file)
+    e.target.value = ''
   }
 
   if (isLoading) {
@@ -62,6 +67,8 @@ export function SettingsPage() {
       </Layout>
     )
   }
+
+  if (isError || !profile) return <Layout><p role="alert">Не удалось загрузить профиль.</p><button type="button" onClick={() => void refetch()}>Повторить</button></Layout>
 
   return (
     <Layout>
@@ -79,12 +86,14 @@ export function SettingsPage() {
             />
             <input
               type="file"
-              accept="image/*"
+              accept="image/jpeg,image/png,image/webp"
+              aria-label="Фото профиля"
               onChange={handleAvatarChange}
               disabled={uploadAvatar.isPending}
               className="text-sm"
             />
           </div>
+          {uploadAvatar.isError && <p role="alert" className="text-red-600 mt-2">Не удалось загрузить аватар. Попробуйте ещё раз.</p>}
           {uploadAvatar.isSuccess && (
             <p className="text-green-600 mt-2">Аватар обновлён</p>
           )}
@@ -95,30 +104,35 @@ export function SettingsPage() {
           <h2 className="text-xl font-semibold mb-4">Профиль</h2>
           <form onSubmit={handleProfileSubmit} className="space-y-4">
             <div>
-              <label className="block text-sm font-medium text-gray-700">Отображаемое имя</label>
+              <label htmlFor="settings-name" className="block text-sm font-medium text-gray-700">Отображаемое имя</label>
               <input
+                id="settings-name"
+                maxLength={100}
                 type="text"
-                value={displayName}
-                onChange={(e) => setDisplayName(e.target.value)}
+                value={edits.displayName ?? profile.displayName}
+                onChange={(e) => changeField('displayName', e.target.value, profile.displayName)}
                 className="mt-1 block w-full px-3 py-2 border rounded-md"
               />
             </div>
 
             <div>
-              <label className="block text-sm font-medium text-gray-700">О себе</label>
+              <label htmlFor="settings-bio" className="block text-sm font-medium text-gray-700">О себе</label>
               <textarea
-                value={bio}
-                onChange={(e) => setBio(e.target.value)}
+                id="settings-bio"
+                maxLength={500}
+                value={edits.bio ?? profile.bio ?? ''}
+                onChange={(e) => changeField('bio', e.target.value, profile.bio ?? '')}
                 rows={3}
                 className="mt-1 block w-full px-3 py-2 border rounded-md"
               />
             </div>
 
             <div>
-              <label className="block text-sm font-medium text-gray-700">Приватность вишлиста</label>
+              <label htmlFor="settings-privacy" className="block text-sm font-medium text-gray-700">Приватность вишлиста</label>
               <select
-                value={wishlistPrivacy}
-                onChange={(e) => setWishlistPrivacy(e.target.value as 'public' | 'friendsOnly' | 'private')}
+                id="settings-privacy"
+                value={edits.wishlistPrivacy ?? privacy}
+                onChange={(e) => changeField('wishlistPrivacy', e.target.value as typeof privacy, privacy)}
                 className="mt-1 block w-full px-3 py-2 border rounded-md"
               >
                 <option value="public">Публичный</option>
@@ -129,12 +143,13 @@ export function SettingsPage() {
 
             <button
               type="submit"
-              disabled={updateProfile.isPending}
+              disabled={updateProfile.isPending || !Object.keys(edits).length}
               className="px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 disabled:opacity-50"
             >
               {updateProfile.isPending ? 'Сохранение...' : 'Сохранить'}
             </button>
 
+            {updateProfile.isError && <p role="alert" className="text-red-600">Не удалось сохранить профиль. Попробуйте ещё раз.</p>}
             {updateProfile.isSuccess && (
               <p className="text-green-600">Профиль обновлён</p>
             )}
@@ -149,8 +164,10 @@ export function SettingsPage() {
           <h2 className="text-xl font-semibold mb-4">Изменить пароль</h2>
           <form onSubmit={handlePasswordSubmit} className="space-y-4">
             <div>
-              <label className="block text-sm font-medium text-gray-700">Текущий пароль</label>
+              <label htmlFor="settings-current-password" className="block text-sm font-medium text-gray-700">Текущий пароль</label>
               <input
+                id="settings-current-password"
+                required
                 type="password"
                 value={currentPassword}
                 onChange={(e) => setCurrentPassword(e.target.value)}
@@ -159,8 +176,10 @@ export function SettingsPage() {
             </div>
 
             <div>
-              <label className="block text-sm font-medium text-gray-700">Новый пароль</label>
+              <label htmlFor="settings-new-password" className="block text-sm font-medium text-gray-700">Новый пароль</label>
               <input
+                id="settings-new-password"
+                required minLength={8} maxLength={100}
                 type="password"
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
@@ -169,8 +188,10 @@ export function SettingsPage() {
             </div>
 
             <div>
-              <label className="block text-sm font-medium text-gray-700">Подтвердите новый пароль</label>
+              <label htmlFor="settings-confirm-password" className="block text-sm font-medium text-gray-700">Подтвердите новый пароль</label>
               <input
+                id="settings-confirm-password"
+                required minLength={8} maxLength={100}
                 type="password"
                 value={confirmPassword}
                 onChange={(e) => setConfirmPassword(e.target.value)}
@@ -189,6 +210,7 @@ export function SettingsPage() {
               {changePassword.isPending ? 'Изменение...' : 'Изменить пароль'}
             </button>
 
+            {changePassword.isError && <p role="alert" className="text-red-600">Не удалось изменить пароль. Проверьте текущий пароль и повторите попытку.</p>}
             {changePassword.isSuccess && (
               <p className="text-green-600">Пароль изменён</p>
             )}

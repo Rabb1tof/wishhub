@@ -34,6 +34,26 @@ public class WishlistServiceTests
     }
 
     [Fact]
+    public async Task AddAndList_MarketAlias_PreservesLinkAndRecognizesExistingUnknownCards()
+    {
+        const string url = "https://ya.cc/m/aB-C_9/?variant=blue#details";
+        await using var store = new WishlistTestStore();
+        var owner = await store.AddUserAsync();
+        var added = await store.Service.AddItemAsync(owner.Id, new() { Url = url, Name = "Gift" });
+        var saved = await store.Db.WishlistItems.AsNoTracking().SingleAsync();
+        Assert.Equal(ProductSource.YandexMarket, saved.Source);
+        Assert.Equal("YandexMarket", added.Source);
+        Assert.Equal(url, saved.Url);
+
+        // Cards saved before alias support were classified as Unknown.
+        await store.Db.WishlistItems.Where(item => item.Id == saved.Id)
+            .ExecuteUpdateAsync(fields => fields.SetProperty(item => item.Source, ProductSource.Unknown));
+        var listed = Assert.Single(await store.Service.GetItemsAsync(owner.Id, owner.Id));
+        Assert.Equal("YandexMarket", listed.Source);
+        Assert.Equal(url, listed.Url);
+    }
+
+    [Fact]
     public async Task UpdateItem_ReplacesAndClearsOptionalValues_PreservesOrderAndIdentity()
     {
         await using var store = new WishlistTestStore();
@@ -144,19 +164,17 @@ public class WishlistServiceTests
         Assert.False(edited!.IsReserved);
         Assert.Null(edited.ReservedBy);
         Assert.True((await store.Db.WishlistItems.AsNoTracking().SingleAsync()).IsReserved);
-        Assert.Null(await store.Service.CancelReservationAsync(card.Id, owner.Id));
-        Assert.Null(await store.Service.CancelReservationAsync(card.Id, stranger.Id));
-        var cancelled = await store.Service.CancelReservationAsync(card.Id, reserver.Id);
-        Assert.False(cancelled!.IsReserved);
-        Assert.False(cancelled.IsReservedByMe);
-        Assert.Null(cancelled.ReservedBy);
+        Assert.False(await store.Service.CancelReservationAsync(card.Id, owner.Id));
+        Assert.False(await store.Service.CancelReservationAsync(card.Id, stranger.Id));
+        Assert.True(await store.Service.CancelReservationAsync(card.Id, reserver.Id));
         var saved = await store.Db.WishlistItems.AsNoTracking().SingleAsync();
         Assert.False(saved.IsReserved);
         Assert.Null(saved.ReservedById);
-        Assert.Null(await store.Service.CancelReservationAsync(card.Id, reserver.Id));
+        Assert.False(await store.Service.CancelReservationAsync(card.Id, reserver.Id));
     }
 
     [Theory]
+    [InlineData((WishlistPrivacy)3, FriendshipStatus.Accepted, false)]
     [InlineData(WishlistPrivacy.Private, FriendshipStatus.Accepted, false)]
     [InlineData(WishlistPrivacy.FriendsOnly, FriendshipStatus.Pending, false)]
     [InlineData(WishlistPrivacy.FriendsOnly, FriendshipStatus.Blocked, false)]
@@ -265,6 +283,11 @@ public class WishlistServiceTests
     [InlineData("https://wb.ru/12", ProductSource.Wildberries)]
     [InlineData("https://ozon.com/product/12", ProductSource.Ozon)]
     [InlineData("https://market.yandex.ru/product/12?sku=4", ProductSource.YandexMarket)]
+    [InlineData("https://ya.cc/m/", ProductSource.Unknown)]
+    [InlineData("https://ya.cc/m/a/b", ProductSource.Unknown)]
+    [InlineData("https://ya.cc/other", ProductSource.Unknown)]
+    [InlineData("https://sub.ya.cc/m/AbC123", ProductSource.Unknown)]
+    [InlineData("https://ya.cc:444/m/AbC123", ProductSource.Unknown)]
     [InlineData("https://ozon.ru.evil.example/product/12", ProductSource.Unknown)]
     [InlineData("https://evilozon.ru/product/12", ProductSource.Unknown)]
     public void Source_ExactHostBoundary_DoesNotTrustHostSubstring(string url, ProductSource source)

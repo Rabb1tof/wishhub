@@ -1,7 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import api from './client'
-import { useAuthStore, mapAuthResponseFromApi } from '@/store/auth'
-import type { AuthResponseRaw } from '@/types/auth'
+import { signIn } from './signIn'
 import type { TelegramAuthData } from '@/components/TelegramLoginButton'
 
 export interface OAuthProviders {
@@ -73,15 +72,8 @@ export function useLinkTelegram() {
 }
 
 export function useTelegramLogin() {
-  const setAuth = useAuthStore((s) => s.setAuth)
   return useMutation({
-    mutationFn: async (payload: TelegramAuthData) => {
-      const res = await api.post<AuthResponseRaw>('/auth/telegram', mapTelegramPayload(payload))
-      return mapAuthResponseFromApi(res.data)
-    },
-    onSuccess: (data) => {
-      setAuth(data)
-    },
+    mutationFn: (payload: TelegramAuthData) => signIn('/auth/telegram', mapTelegramPayload(payload)),
   })
 }
 

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useEffectEvent, useRef } from 'react'
 
 export interface TelegramAuthData {
   id: number
@@ -33,18 +33,17 @@ export function TelegramLoginButton({
   requestAccess = 'write',
 }: Props) {
   const containerRef = useRef<HTMLDivElement>(null)
-  const onAuthRef = useRef(onAuth)
-  onAuthRef.current = onAuth
+  const handleAuth = useEffectEvent(onAuth)
 
   useEffect(() => {
-    if (!containerRef.current) return
-    if (!botUsername) return
+    const container = containerRef.current
+    if (!container || !botUsername) return
 
     // Глобальный callback, на который указывает data-onauth
     const callbackName = `__tgLoginCb_${Math.random().toString(36).slice(2)}`
     ;(window as unknown as Record<string, (d: TelegramAuthData) => void>)[callbackName] =
       (data: TelegramAuthData) => {
-        onAuthRef.current(data)
+        handleAuth(data)
       }
 
     const script = document.createElement('script')
@@ -56,14 +55,11 @@ export function TelegramLoginButton({
     script.setAttribute('data-request-access', requestAccess)
     script.setAttribute('data-userpic', 'false')
 
-    containerRef.current.innerHTML = ''
-    containerRef.current.appendChild(script)
+    container.replaceChildren(script)
 
     return () => {
       delete (window as unknown as Record<string, unknown>)[callbackName]
-      if (containerRef.current) {
-        containerRef.current.innerHTML = ''
-      }
+      container.replaceChildren()
     }
   }, [botUsername, size, requestAccess])
 
