@@ -34,12 +34,10 @@ jobs:
     steps:
       - name: Resolve tag (push event vs manual dispatch)
         id: resolve_tag
+        env:
+          TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            TAG="${{ inputs.tag }}"
-          else
-            TAG="${GITHUB_REF_NAME}"
-          fi
+          git check-ref-format "refs/tags/$TAG"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
       - name: Checkout
@@ -51,10 +49,12 @@ jobs:
 
       - name: Extract version from tag
         id: version
+        env:
+          TAG: ${{ steps.resolve_tag.outputs.tag }}
         run: |
           # e.g. "v0.1.0" or "v1.2.3-rc.1"
-          TAG="${{ steps.resolve_tag.outputs.tag }}"
           VERSION="${TAG#v}"
+          echo "owner=${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_OUTPUT"
           echo "tag=$TAG"          >> "$GITHUB_OUTPUT"
           echo "version=$VERSION"  >> "$GITHUB_OUTPUT"
           # Detect prerelease (anything after a hyphen: -rc, -beta, -alpha…)
@@ -66,8 +66,9 @@ jobs:
 
       - name: Extract release notes from CHANGELOG.md
         id: changelog
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
-          VERSION="${{ steps.version.outputs.version }}"
           # Pull the section between "## [VERSION]" and the next "## [" header.
           # Falls back to a placeholder if no matching section is found.
           NOTES=$(awk -v v="$VERSION" '
@@ -90,10 +91,17 @@ jobs:
         # Bundle a "ready-to-deploy kit": rename the registry compose to a
         # plain docker-compose.yml so users can `wget` it and run
         # `docker compose up -d` without hunting through the repo.
+        env:
+          IMAGE_TAG: ${{ steps.version.outputs.tag }}
+          IMAGE_OWNER: ${{ steps.version.outputs.owner }}
         run: |
           mkdir -p artifacts
           cp docker-compose.registry.yml artifacts/docker-compose.yml
-          cp .env.example                artifacts/.env.example
+          awk '
+            /^IMAGE_OWNER=/ { print "IMAGE_OWNER=" ENVIRON["IMAGE_OWNER"]; next }
+            /^IMAGE_TAG=/   { print "IMAGE_TAG=" ENVIRON["IMAGE_TAG"]; next }
+            { sub(/cp \.env\.example \.env/, "cp default.env.example .env"); print }
+          ' .env.example > artifacts/default.env.example
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
@@ -107,25 +115,28 @@ jobs:
 
             ## Quick start
 
-            Download the two attached files (`docker-compose.yml` and `.env.example`) into an empty directory, then:
+            Download `docker-compose.yml` and `default.env.example` into an empty directory.
 
             ```bash
-            cp .env.example .env
-            # edit .env — set IMAGE_TAG=${{ steps.version.outputs.tag }} and your secrets
+            cp default.env.example .env
+            # Set PUBLIC_URL and replace the example credentials in .env before starting.
             docker compose up -d
             ```
+
+            Route your reverse proxy to the frontend on port 80. The Compose file keeps host ports private.
 
             ## Container images
 
             All images are public on GHCR — no auth needed for `docker pull`:
 
-            - `ghcr.io/${{ github.repository_owner }}/wishhub-api:${{ steps.version.outputs.tag }}`
-            - `ghcr.io/${{ github.repository_owner }}/wishhub-api:${{ steps.version.outputs.version }}`
-            - `ghcr.io/${{ github.repository_owner }}/wishhub-frontend:${{ steps.version.outputs.tag }}`
-            - `ghcr.io/${{ github.repository_owner }}/wishhub-frontend:${{ steps.version.outputs.version }}`
+            - `ghcr.io/${{ steps.version.outputs.owner }}/wishhub-api:${{ steps.version.outputs.tag }}`
+            - `ghcr.io/${{ steps.version.outputs.owner }}/wishhub-api:${{ steps.version.outputs.version }}`
+            - `ghcr.io/${{ steps.version.outputs.owner }}/wishhub-frontend:${{ steps.version.outputs.tag }}`
+            - `ghcr.io/${{ steps.version.outputs.owner }}/wishhub-frontend:${{ steps.version.outputs.version }}`
           files: |
             artifacts/docker-compose.yml
-            artifacts/.env.example
+            artifacts/default.env.example
+          fail_on_unmatched_files: true
           generate_release_notes: true   # appends GitHub's auto-generated commit/PR list
           draft: false
           prerelease: ${{ steps.version.outputs.prerelease }}
