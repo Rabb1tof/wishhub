@@ -7,17 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] — 2026-12-25
+
+### Upgrade from 0.1.1
+
+- **Deploy the API and frontend together.** The wishlist API now returns flat cards. The API migrates existing items on startup.
+- Back up PostgreSQL and uploaded files, stop old price workers and preserve the `pgdata`, `avatars` and `wishlist_images` volumes. Review the [upgrade and rollback guide](https://github.com/Rabb1tof/wishhub/blob/v0.2.0/docs/lightweight-rollout.md) before updating.
+- Reload open tabs and sign in again after the update.
+
+### Added
+
+- Upload JPEG, PNG or WebP photos up to 5 MiB, or paste an image URL. Uploaded photos follow the wishlist's privacy settings.
+- Request product details from Wildberries. Experimental opt-in previews support shared Ozon and Yandex Market links. You can edit the suggestions or fill in the card manually.
+- Open conversations full-screen on phones, start a chat from a friend's card and load earlier messages.
+
 ### Changed
 
-- Wishlist cards require only URL and name, with optional editable image and price.
-- Metadata is an explicit action; create/update do not call external sources.
-- Each wishlist item owns its values, with a migration from shared legacy products.
-- Card DTOs are flat; API and frontend must be deployed together.
+- A link and a name are enough to save a wish. Photos and prices are optional. Editing one card leaves other people's copies of the same product alone.
+- The backend now runs on .NET 11 and EF Core 11. The API image uses Alpine Linux.
+
+### Fixed
+
+- Prevent stale profile edits from overwriting privacy settings and keep reservation details hidden from wishlist owners.
+- Coordinate sign-in, token refresh and sign-out across tabs. Recover missed chat updates after a reconnect and allow retrying a failed dialog load.
 
 ### Removed
 
-- Browser scraping, stealth/CDP sidecars, background price jobs, Hangfire and Redis.
-- Image proxy and persistent processing polling; images load with no-referrer and fallback.
+- Server-side browsers, automatic price updates, Hangfire and Redis. Saving a card works even when the store is unavailable.
+- The image proxy and processing polls. External photos load directly with the referrer disabled.
 
 ## [0.1.1] — 2026-05-16
 
@@ -101,6 +118,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   namespace (was previously a mix of `WishList.*` and `WishHub.*` in some docs).
 - Documentation reshuffled — see `README.md` for the current map.
 
-[unreleased]: https://github.com/Rabb1tof/wishhub/compare/v0.1.1...HEAD
+[unreleased]: https://github.com/Rabb1tof/wishhub/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/Rabb1tof/wishhub/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/Rabb1tof/wishhub/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/Rabb1tof/wishhub/releases/tag/v0.1.0
